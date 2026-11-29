@@ -1,0 +1,14 @@
+# Architecture Decision Records
+
+Formato [MADR](https://adr.github.io/madr/), in italiano. Ogni decisione non banale ha un ADR;
+gli ADR accettati non si modificano: si superano con un nuovo ADR.
+
+| # | Titolo | Stato |
+|---|---|---|
+| [0001](0001-record-architecture-decisions.md) | Registrare le decisioni architetturali | accettata |
+| [0002](0002-licensing-gplv3-slint.md) | Licenza GPL-3.0-only e uso di Slint | accettata |
+| [0003](0003-workspace-toolchain-msrv.md) | Struttura del workspace, toolchain e MSRV | accettata |
+| [0004](0004-reference-hardware.md) | Hardware di riferimento per il pannello ESP32 | accettata |
+| [0005](0005-esp32-firmware-stack.md) | Stack firmware ESP32: esp-idf-svc (std) vs esp-hal (no_std) | proposta (in attesa delle misure su board) |
+| [0006](0006-ci-security-pipeline.md) | Pipeline CI/CD di sicurezza | accettata |
+| [0007](0007-frame-codec.md) | Codec dei frame: postcard canonico con limite di dimensione | accettata (protocollo v0, instabile) |
