@@ -1,0 +1,23 @@
+[package]
+name = "quasar-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+quasar-core = { path = "../crates/core" }
+
+# Standalone workspace: built with nightly by cargo-fuzz only.
+[workspace]
+
+[[bin]]
+name = "decode_frame"
+path = "fuzz_targets/decode_frame.rs"
+test = false
+doc = false
+bench = false
