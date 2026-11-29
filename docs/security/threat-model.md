@@ -1,6 +1,6 @@
 # Threat model: Quasar
 
-- **Versione**: v0 (Milestone 0), 2026-11-29
+- **Versione**: v0.1 (Milestone 1), 2026-11-30
 - **Metodo**: STRIDE per elemento e per flusso, sul diagramma dei trust boundary
 - **Revisione**: a ogni milestone (BRIEF §5); la storia delle revisioni è in fondo
 
@@ -97,12 +97,13 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 
 | STRIDE | Minaccia | Mitigazione | Stato |
 |---|---|---|---|
-| S | Client non associato si connette | Mutua autenticazione con chiavi statiche associate (Noise XX/IK o mTLS: ADR in M3); rifiuto prima di qualsiasi parsing applicativo | P (M3) |
+| S | Client non associato si connette | Mutua autenticazione con chiavi statiche associate (Noise XX/IK o mTLS: ADR in M3); rifiuto prima di qualsiasi parsing applicativo. **Fino a M3**: l'agent ascolta solo su loopback (ADR-0008), quindi la LAN non raggiunge il servizio | I (loopback, T); P (M3) |
 | T | Modifica dei messaggi in transito | AEAD (ChaCha20-Poly1305 o AES-GCM) sul canale | P (M3); spike Noise su ESP32 ok (M0) |
 | T | Replay di comandi | Nonce/contatori del trasporto (Noise/TLS) + ID di richiesta monotoni lato applicativo per i comandi distruttivi | P (M3/M4) |
 | T | Downgrade di protocollo o di cifratura | Una sola suite crittografica fissa per versione di protocollo; nessuna negoziazione verso il basso; versione rifiutata se non supportata (`CodecError::UnsupportedVersion`) | I (versione), P (suite) |
-| I | Sniffing delle metriche e dei log | Cifratura obbligatoria; nessuna modalità in chiaro, nemmeno in debug | P (M3) |
-| D | Frame enormi, decompression bomb, slowloris | `MAX_FRAME_LEN` = 16 KiB applicato prima del parsing; timeout; limite di connessioni per IP e totali; nessuna compressione nella v1 | I (limite frame, T), P (resto) |
+| I | Sniffing delle metriche e dei log | Cifratura obbligatoria; nessuna modalità in chiaro sulla rete, nemmeno in debug. Il trasporto v0 in chiaro è confinato al loopback (`ensure_loopback`) | I (loopback); P (M3) |
+| D | Frame enormi, decompression bomb, slowloris | `MAX_FRAME_LEN` = 16 KiB applicato al prefisso di lunghezza prima di allocare; timeout di handshake (5 s) e idle (120 s); limite di connessioni totali (32); massimo 8 violazioni per sessione; nessuna compressione nella v1. Limite per IP: in M3 | I, T |
+| D | Snapshot che esauriscono la memoria del client (in particolare l'ESP32) | Limiti per collezione e per etichetta in `metrics::limits`, validati in decodifica; snapshot massimo < 16 KiB | I, T |
 | D | Input malformato che manda in panic il parser | Decoder senza panic (fuzzing notturno + proptest), niente `unwrap` nei percorsi di rete (lint) | I, T |
 | T | Ambiguità di codifica (stesso messaggio, byte diversi) | Codifica canonica obbligatoria (`CodecError::NonCanonical`) | I, T |
 
@@ -165,6 +166,15 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 | Versione non supportata | `rejects_unknown_version` | I |
 | Il decoder non va mai in panic | proptest `decode_never_panics` + fuzzer `decode_frame` | I |
 | Il `Debug` dell'identità non espone la chiave privata | `quasar-security` `debug_does_not_leak_secret` | I |
+| Contenuto oltre i limiti (etichetta > 64 B, troppi processi, permille > 1000, used > total) | `quasar-core` `metrics::tests`, `rejects_invalid_content`; agent `oversize_label_is_rejected` | I |
+| Prefisso di lunghezza 0 / > 16 KiB rifiutato prima della lettura | `prefixed_roundtrip_and_prefix_checks`; agent `oversize_length_prefix_is_rejected_before_reading`, `zero_length_frame_is_rejected` | I |
+| Frame malformato / non canonico sulla sessione | agent `malformed_frame_closes_session`, `non_canonical_frame_closes_session` | I |
+| Frame troncato: nessun blocco né crash, l'agent resta disponibile | agent `truncated_frame_does_not_hang_or_crash` | I |
+| Primo messaggio diverso da `Hello` | agent `first_message_must_be_hello` | I |
+| Timeout di handshake e di sessione idle | agent `handshake_timeout`, `idle_unsubscribed_session_is_closed` | I |
+| Limite di violazioni di protocollo | agent `unexpected_messages_are_answered_then_limited` | I |
+| Limite di connessioni | agent `connection_limit` | I |
+| Ascolto su indirizzi non loopback rifiutato | agent `refuses_non_loopback_addresses`, `loopback_policy` | I |
 | Client non associato rifiutato | — | P (M3) |
 | Replay di un comando rifiutato | — | P (M3/M4) |
 | Escalation di ruolo (viewer → azione admin) rifiutata | — | P (M3/M4) |
@@ -174,3 +184,4 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 | Versione | Data | Modifiche |
 |---|---|---|
 | v0 | 2026-11-29 | Prima stesura (M0): asset, trust boundary, STRIDE per componente, test negativi del codec |
+| v0.1 | 2026-11-30 | M1: trasporto v0 solo loopback (ADR-0008), limiti di sessione e dei contenuti, nuovi test negativi |

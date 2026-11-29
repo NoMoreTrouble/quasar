@@ -3,8 +3,8 @@
 > Task manager di rete per la LAN: metriche dei PC, gestione dei container Docker e pannelli
 > dedicati su ESP32. Rust + Slint ovunque, zero trust in LAN.
 
-**Stato: Milestone 0 (fondamenta).** Ancora nessuna funzionalità per l'utente finale: vedi
-[`PROGRESS.md`](PROGRESS.md).
+**Stato: Milestone 1 (core + agent).** L'agent raccoglie le metriche locali e le serve, solo su
+loopback, a una CLI di debug. Le app grafiche arrivano con M2: vedi [`PROGRESS.md`](PROGRESS.md).
 
 ## Cosa sarà
 
@@ -20,19 +20,22 @@
 
 | Percorso | Contenuto |
 |---|---|
-| `crates/core` | `no_std + alloc`: protocollo (codec canonico), poi metriche, schema e motore di layout |
+| `crates/core` | `no_std + alloc`: modelli delle metriche, protocollo v0 (codec canonico); poi schema e motore di layout |
 | `crates/security` | Identità Ed25519, fingerprint, poi pairing e keystore |
-| `crates/agent` | Daemon per PC (scheletro) |
+| `crates/agent` | Daemon per PC: collector sysinfo, server di sessione, CLI di debug |
 | `firmware-esp32/` | Spike ESP32-S3 (Slint + rete + Noise) e, da M6, il firmware |
 | `fuzz/` | Target cargo-fuzz |
 | `xtask/` | `cargo xtask ci` e altre automazioni |
 | `docs/` | Architettura, ADR, protocollo, threat model, guide |
 
-## Provare la Milestone 0
+## Provare
 
 ```sh
 cargo xtask ci                              # gate di qualità locali
-cargo run -p quasar-agent -- fingerprint    # genera un'identità effimera e ne mostra la fingerprint
+cargo run -p quasar-agent -- snapshot       # un campione delle metriche locali
+cargo run -p quasar-agent -- run            # agent su 127.0.0.1:7878 (solo loopback fino a M3)
+cargo run -p quasar-agent -- watch          # in un altro terminale: dashboard testuale live
+cargo run -p quasar-agent -- watch --json   # oppure uno snapshot JSON per riga
 ```
 
 Spike ESP32 in emulazione (QEMU, con handshake Noise verso l'host): vedi
