@@ -6,7 +6,9 @@
 //! messages.
 //!
 //! - [`metrics`]: fixed-point metric models with hard limits and validation;
-//! - [`protocol`]: versioned, canonical, length-prefixed frame codec.
+//! - [`protocol`]: versioned, canonical, length-prefixed frame codec;
+//! - [`layout`]: declarative layouts and the grid layout engine;
+//! - [`theme`]: theme tokens.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -15,5 +17,7 @@ extern crate alloc;
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+pub mod layout;
 pub mod metrics;
 pub mod protocol;
+pub mod theme;
