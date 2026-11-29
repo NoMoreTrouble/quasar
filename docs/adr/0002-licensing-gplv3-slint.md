@@ -2,6 +2,7 @@
 
 - **Stato**: accettata
 - **Data**: 2026-11-29
+- **Decisori**: lead engineer; `-only` confermata dal proprietario il 2026-11-29
 
 ## Contesto e problema
 
@@ -18,8 +19,7 @@ La licenza royalty-free **non** copre i dispositivi embedded; la GPLv3 sì, senz
 
 **`GPL-3.0-only`** (opzione 1), identica alla variante GPL di Slint: il prodotto distribuito
 (app e firmware che linkano Slint) sarebbe comunque vincolato alla GPL-3.0-only, quindi
-"or-later" non darebbe libertà effettive in più. Il passaggio a `-or-later` resta possibile in
-futuro con il consenso dei contributori (domanda aperta in `PROGRESS.md`).
+"or-later" non darebbe libertà effettive in più. Il proprietario ha confermato la scelta.
 
 - `LICENSE` contiene il testo integrale della GPLv3; ogni crate dichiara `license = "GPL-3.0-only"`.
 - `cargo-deny` (`deny.toml`) ammette solo licenze compatibili con la GPLv3 secondo la FSF;
