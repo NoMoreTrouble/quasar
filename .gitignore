@@ -1,0 +1,15 @@
+/target
+**/target
+/fuzz/corpus
+/fuzz/artifacts
+/fuzz/coverage
+*.profraw
+.env
+.env.*
+*.pem
+*.key
+/firmware-esp32/**/.embuild
+/firmware-esp32/**/sdkconfig.old
+.idea/
+.vscode/
+.DS_Store

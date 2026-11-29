@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned for reproducible builds. MSRV (rust-version in Cargo.toml) is 1.95,
+# dictated by Slint; CI checks both the MSRV and this pinned toolchain.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

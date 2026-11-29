@@ -1,0 +1,24 @@
+[package]
+name = "quasar-agent"
+description = "Quasar agent: collects local metrics, talks to Docker and serves paired clients"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "quasar-agent"
+path = "src/main.rs"
+
+[dependencies]
+quasar-core = { workspace = true, features = ["std"] }
+quasar-security.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
