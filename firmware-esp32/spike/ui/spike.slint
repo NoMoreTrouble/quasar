@@ -1,0 +1,51 @@
+// M0 spike UI: a gauge, an animated bar and text, enough to exercise the
+// software renderer (anti-aliased paths, text, partial redraws).
+export component SpikeWindow inherits Window {
+    in property <float> cpu: 0.0;       // 0..1
+    in property <int> fps: 0;
+    in property <string> status: "booting";
+    in property <string> fingerprint: "";
+
+    width: 480px;
+    height: 320px;
+    background: #0d1117;
+
+    Text {
+        x: 16px; y: 12px;
+        text: "Quasar · M0 spike";
+        color: #e6edf3;
+        font-size: 22px;
+    }
+
+    // CPU gauge: background track + value arc.
+    Path {
+        x: 24px; y: 60px; width: 180px; height: 180px;
+        viewbox-width: 100; viewbox-height: 100;
+        stroke: #30363d; stroke-width: 10px;
+        MoveTo { x: 50; y: 5; }
+        ArcTo { x: 49.99; y: 5; radius-x: 45; radius-y: 45; large-arc: true; sweep: true; }
+    }
+    Text {
+        x: 24px; y: 130px; width: 180px;
+        horizontal-alignment: center;
+        text: round(root.cpu * 100) + "%";
+        color: #58a6ff;
+        font-size: 36px;
+    }
+
+    Rectangle {
+        x: 230px; y: 80px; width: 230px; height: 18px;
+        border-radius: 9px;
+        background: #30363d;
+        Rectangle {
+            x: 0; width: parent.width * root.cpu; height: parent.height;
+            border-radius: 9px;
+            background: #3fb950;
+            animate width { duration: 250ms; easing: ease-out; }
+        }
+    }
+
+    Text { x: 230px; y: 120px; text: "FPS: " + root.fps; color: #e6edf3; font-size: 18px; }
+    Text { x: 230px; y: 150px; width: 230px; text: root.status; color: #8b949e; font-size: 14px; wrap: word-wrap; }
+    Text { x: 16px; y: 290px; text: root.fingerprint; color: #6e7681; font-size: 12px; }
+}

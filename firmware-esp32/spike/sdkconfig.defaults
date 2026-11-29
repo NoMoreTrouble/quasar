@@ -1,0 +1,22 @@
+# Rust needs larger stacks than the C defaults.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=20000
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
+CONFIG_FREERTOS_IDLE_TASK_STACKSIZE=4096
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
+
+# Reference board: ESP32-S3-N16R8 (16 MB QIO flash, 8 MB octal PSRAM).
+# NOTE: octal PSRAM uses GPIO 33-37: they must not be wired to the display.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+
+# The partition table (two OTA slots, for M7) is applied by espflash at
+# flash time: see `partitions.csv` and the runner in .cargo/config.toml.
+
+# Security features are prototyped in M6/M8 (Secure Boot v2, Flash
+# Encryption, NVS encryption). They are NOT enabled in the spike because
+# they burn eFuses irreversibly on real hardware.

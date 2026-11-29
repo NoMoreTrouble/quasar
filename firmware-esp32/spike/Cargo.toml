@@ -1,0 +1,46 @@
+[package]
+name = "quasar-esp32-spike"
+description = "M0 technical spike: Slint + Wi-Fi + Noise-encrypted TCP on ESP32-S3 (esp-idf-svc, std)"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "quasar-esp32-spike"
+harness = false
+
+# Standalone workspace: built with the `esp` toolchain for xtensa-esp32s3-espidf.
+[workspace]
+
+[features]
+# Run in Espressif QEMU: no SPI display, lines are rendered and discarded.
+# Build with ESP_IDF_SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.qemu".
+qemu = []
+
+[dependencies]
+log = "0.4"
+anyhow = "1"
+esp-idf-svc = { version = "0.54", features = ["critical-section"] }
+# MCU feature set (see slint mcu.md): the `std` feature would pull system font
+# loading (memmap2), which ESP-IDF does not provide.
+slint = { version = "1.19", default-features = false, features = ["compat-1-2", "unsafe-single-threaded", "libm", "renderer-software", "software-renderer-path"] }
+mipidsi = "0.10"
+embedded-hal = "1"
+embedded-graphics-core = "0.4"
+# Without `std`: snow's `std` feature unconditionally enables `ring`, whose C
+# objects do not link for Xtensa. Pure-Rust primitives only.
+snow = { version = "0.10", default-features = false, features = ["default-resolver-crypto"] }
+
+[build-dependencies]
+embuild = "0.33"
+slint-build = "1.19"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+debug = true
+opt-level = "z"

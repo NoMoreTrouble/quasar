@@ -1,0 +1,13 @@
+[package]
+name = "quasar-spike-peer"
+description = "Host-side Noise XX responder for the M0 ESP32 spike"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# Standalone workspace (host toolchain); throw-away spike code.
+[workspace]
+
+[dependencies]
+snow = "0.10"
