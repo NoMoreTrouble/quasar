@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 quasar-core = { workspace = true, features = ["std"] }
 quasar-security.workspace = true
+quasar-net.workspace = true
 clap.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

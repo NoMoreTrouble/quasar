@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/security", "crates/agent", "xtask"]
+members = ["crates/core", "crates/security", "crates/net", "crates/agent", "xtask"]
 # The ESP32 firmware targets Xtensa with its own toolchain: it lives in a
 # separate workspace (see docs/adr/0005-esp32-firmware-stack.md).
 exclude = ["firmware-esp32", "fuzz"]
@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 quasar-core = { path = "crates/core", default-features = false }
 quasar-security = { path = "crates/security" }
+quasar-net = { path = "crates/net" }
 
 serde = { version = "1.0.228", default-features = false, features = ["derive", "alloc"] }
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }

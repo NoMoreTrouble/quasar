@@ -570,6 +570,7 @@ dependencies = [
  "anyhow",
  "clap",
  "quasar-core",
+ "quasar-net",
  "quasar-security",
  "serde_json",
  "sysinfo",
@@ -587,6 +588,15 @@ dependencies = [
  "proptest",
  "serde",
  "thiserror",
+]
+
+[[package]]
+name = "quasar-net"
+version = "0.0.1"
+dependencies = [
+ "quasar-core",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
