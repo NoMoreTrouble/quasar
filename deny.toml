@@ -9,7 +9,13 @@ yanked = "deny"
 # directly; transitive ones (e.g. Slint -> accesskit -> zbus) are tracked
 # upstream. Vulnerabilities always fail, whatever the depth. See ADR-0009.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+  # curve25519-dalek 4.1.3 (via spake2 0.4): the bug is in the AVX-512 backend,
+  # which 4.x only enables when built with a *nightly* compiler. Quasar ships
+  # with the pinned stable toolchain, so it is not affected. Remove when a
+  # stable spake2 on curve25519-dalek >= 5.0.1 exists. See ADR-0011.
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend needs nightly; we build on stable (ADR-0011)" },
+]
 
 [licenses]
 version = 2
