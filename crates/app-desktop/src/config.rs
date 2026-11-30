@@ -12,6 +12,21 @@ use serde::{Deserialize, Serialize};
 /// Largest configuration file accepted, in bytes.
 pub(crate) const MAX_FILE_LEN: u64 = 256 * 1024;
 
+/// An agent this device has paired with. Its key is pinned: a different key
+/// at the same address is treated as an impersonation attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct KnownHost {
+    /// Display name (agent host name).
+    pub(crate) name: String,
+    /// Last known address.
+    pub(crate) addr: SocketAddr,
+    /// Agent public key, hex.
+    pub(crate) key: String,
+}
+
+/// Maximum number of remembered hosts.
+pub(crate) const MAX_HOSTS: usize = 64;
+
 /// Persisted preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -20,8 +35,10 @@ pub(crate) struct Prefs {
     pub(crate) theme: String,
     /// Name of the selected layout (file stem in `layouts/`), or the built-in.
     pub(crate) layout: String,
-    /// Agent to connect to.
-    pub(crate) agent: SocketAddr,
+    /// Paired agents.
+    pub(crate) hosts: Vec<KnownHost>,
+    /// Key (hex) of the host shown at start-up.
+    pub(crate) active: Option<String>,
 }
 
 impl Default for Prefs {
@@ -29,8 +46,25 @@ impl Default for Prefs {
         Self {
             theme: theme::dark().name,
             layout: default_layout().name,
-            agent: SocketAddr::from(([127, 0, 0, 1], 7878)),
+            hosts: Vec::new(),
+            active: None,
         }
+    }
+}
+
+impl Prefs {
+    /// Adds or updates a host (matched by key) and makes it active.
+    pub(crate) fn remember(&mut self, host: KnownHost) {
+        self.hosts.retain(|h| h.key != host.key);
+        self.hosts.insert(0, host);
+        self.hosts.truncate(MAX_HOSTS);
+        self.active = self.hosts.first().map(|h| h.key.clone());
+    }
+
+    /// The active host, if any.
+    pub(crate) fn active_host(&self) -> Option<&KnownHost> {
+        let key = self.active.as_ref()?;
+        self.hosts.iter().find(|h| &h.key == key)
     }
 }
 
@@ -109,6 +143,11 @@ impl ConfigDir {
     pub(crate) fn platform() -> Option<Self> {
         directories::ProjectDirs::from("dev", "quasar", "Quasar")
             .map(|d| Self::new(d.config_dir().to_path_buf()))
+    }
+
+    /// The configuration directory.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
 
     fn prefs_path(&self) -> PathBuf {
@@ -202,12 +241,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cfg = ConfigDir::new(dir.path().to_path_buf());
         assert_eq!(cfg.load_prefs(), Prefs::default());
-        let p = Prefs {
+        let mut p = Prefs {
             theme: "Light".into(),
             ..Prefs::default()
         };
+        p.remember(KnownHost {
+            name: "server".into(),
+            addr: "192.168.1.10:7878".parse().unwrap(),
+            key: "ab".repeat(32),
+        });
         cfg.save_prefs(&p).unwrap();
         assert_eq!(cfg.load_prefs(), p);
+        assert_eq!(cfg.load_prefs().active_host().unwrap().name, "server");
         std::fs::write(dir.path().join("prefs.ron"), "not ron").unwrap();
         assert_eq!(cfg.load_prefs(), Prefs::default());
     }

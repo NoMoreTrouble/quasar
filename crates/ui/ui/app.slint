@@ -1,11 +1,26 @@
 // Desktop window: dashboard + toolbar (theme picker, About). Uses std-widgets,
 // so it is not compiled for the MCU.
-import { ComboBox, Button, AboutSlint, StandardButton } from "std-widgets.slint";
+import { ComboBox, Button, AboutSlint, LineEdit, ListView } from "std-widgets.slint";
 import { Theme, Metrics, WidgetItem, Dashboard } from "dashboard.slint";
 
 export { Theme, Metrics, WidgetItem, ListRow, DashboardWindow } from "dashboard.slint";
 
+// An agent found on the LAN (desktop pairing dialog).
+export struct DiscoveredRow {
+    name: string,
+    address: string,
+    key-id: string,
+}
+
 export component MainWindow inherits Window {
+    in property <[string]> host-names;
+    in-out property <int> host-index: -1;
+    in property <[DiscoveredRow]> discovered;
+    in property <string> pair-status;
+    in property <bool> pairing-busy;
+    callback host-selected(int);
+    callback pair-requested(string, string);
+    callback pair-dialog-opened();
     in property <[WidgetItem]> widgets;
     in property <[string]> theme-names;
     in-out property <int> theme-index: 0;
@@ -46,6 +61,19 @@ export component MainWindow inherits Window {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
+                if root.host-names.length > 0: ComboBox {
+                    width: 180px;
+                    model: root.host-names;
+                    current-index <=> root.host-index;
+                    selected => { root.host-selected(self.current-index); }
+                }
+                Button {
+                    text: "+ Agent";
+                    clicked => {
+                        root.pair-dialog-opened();
+                        pair-dialog.show();
+                    }
+                }
                 ComboBox {
                     width: 170px;
                     model: root.theme-names;
@@ -61,6 +89,62 @@ export component MainWindow inherits Window {
         Dashboard {
             widgets: root.widgets;
             vertical-stretch: 1;
+        }
+    }
+
+    // Pairing: pick a discovered agent (or type an address) and enter the
+    // code shown by `quasar-agent pair` on that machine.
+    public function open-pairing() {
+        root.pair-dialog-opened();
+        pair-dialog.show();
+    }
+
+    pair-dialog := PopupWindow {
+        x: (root.width - 420px) / 2;
+        y: 50px;
+        width: 420px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.surface;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: "Pair with an agent"; font-size: 18px; font-weight: 700; color: Theme.text; }
+                Text {
+                    text: "On the agent's machine run `quasar-agent pair`, then enter its address and the 6-digit code.";
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                Text { text: root.discovered.length == 0 ? "Searching the LAN…" : "Found on the LAN:"; color: Theme.text-muted; }
+                ListView {
+                    height: min(120px, max(30px, root.discovered.length * 30px));
+                    for agent in root.discovered: Rectangle {
+                        height: 30px;
+                        background: touch.has-hover ? Theme.border : transparent;
+                        touch := TouchArea { clicked => { address.text = agent.address; } }
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            spacing: 8px;
+                            Text { text: agent.name; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            Text { text: agent.address; color: Theme.text-muted; vertical-alignment: center; }
+                        }
+                    }
+                }
+                address := LineEdit { placeholder-text: "Address, e.g. 192.168.1.10:7878"; }
+                code := LineEdit { placeholder-text: "Pairing code (6 digits)"; input-type: number; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: root.pair-status; color: Theme.text-muted; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button {
+                        text: root.pairing-busy ? "Pairing…" : "Pair";
+                        enabled: !root.pairing-busy;
+                        clicked => { root.pair-requested(address.text, code.text); }
+                    }
+                }
+            }
         }
     }
 

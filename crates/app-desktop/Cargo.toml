@@ -16,6 +16,8 @@ path = "src/main.rs"
 [dependencies]
 quasar-core = { workspace = true, features = ["std"] }
 quasar-net.workspace = true
+quasar-security.workspace = true
+zeroize.workspace = true
 quasar-ui.workspace = true
 slint.workspace = true
 tokio.workspace = true
@@ -26,6 +28,7 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 jiff = "1.0.3"
+keyring = "4.2"
 
 [dev-dependencies]
 tempfile = "3"

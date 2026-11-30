@@ -28,7 +28,9 @@ mod generated {
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-pub use generated::{DashboardWindow, ListRow, MainWindow, Metrics, Theme, WidgetItem};
+pub use generated::{
+    DashboardWindow, DiscoveredRow, ListRow, MainWindow, Metrics, Theme, WidgetItem,
+};
 use quasar_core::layout::{LayoutDoc, Viewport, compute};
 use quasar_core::metrics::{GpuMetrics, HostInfo, LoadAverage, MetricsSnapshot, human_bytes};
 use quasar_core::theme::{Color, Theme as ThemeSpec};
