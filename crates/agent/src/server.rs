@@ -24,7 +24,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::collector::MetricsSource;
-use crate::transport::{TransportError, read_envelope, write_payload};
+use quasar_net::transport::{TransportError, read_envelope, write_payload};
 
 /// Default TCP port (provisional until the transport is finalised in M3).
 pub const DEFAULT_PORT: u16 = 7878;

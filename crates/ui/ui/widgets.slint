@@ -1,0 +1,279 @@
+// The compiled widget library. Position, size, visibility and style come
+// from data (WidgetItem + Theme), never from code. MCU-compatible.
+//
+// Gotcha: for elements declared inside a Card-derived component, `parent`
+// and percentages refer to the Card itself, while the element is placed in
+// the inner box. Always size them with `root.inner-width/height`.
+import { Theme, Metrics, ListRow } from "globals.slint";
+
+export component Card inherits Rectangle {
+    in property <string> title;
+    // Content box below the title; children are placed inside it.
+    out property <length> inner-x: Theme.spacing;
+    out property <length> inner-y: root.title != "" ? Theme.title-font + Theme.spacing : Theme.spacing * 0.75;
+    out property <length> inner-width: max(0px, root.width - Theme.spacing * 2);
+    out property <length> inner-height: max(0px, root.height - root.inner-y - Theme.spacing * 0.75);
+    background: Theme.surface;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    if root.title != "": Text {
+        x: Theme.spacing;
+        y: Theme.spacing * 0.5;
+        text: root.title;
+        color: Theme.text-muted;
+        font-size: Theme.title-font;
+        overflow: elide;
+        width: parent.width - Theme.spacing * 2;
+    }
+    Rectangle {
+        x: root.inner-x;
+        y: root.inner-y;
+        width: root.inner-width;
+        height: root.inner-height;
+        @children
+    }
+}
+
+component Bar inherits Rectangle {
+    in property <float> ratio;
+    in property <color> fill: Theme.level(root.ratio);
+    height: 8px;
+    border-radius: self.height / 2;
+    background: Theme.border;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.ratio, 0, 1);
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: root.fill;
+    }
+}
+
+export component HostInfoWidget inherits Card {
+        VerticalLayout {
+            width: root.inner-width;
+            height: root.inner-height;
+            alignment: center;
+            spacing: 2px;
+            Text { text: Metrics.hostname; color: Theme.text; font-size: Theme.font * 1.4; font-weight: 700; overflow: elide; }
+            Text { text: Metrics.os; color: Theme.text-muted; font-size: Theme.small-font; overflow: elide; }
+            Text {
+                text: Metrics.connected ? "up " + Metrics.uptime : Metrics.status;
+                color: Metrics.connected ? Theme.text-muted : Theme.warning;
+                font-size: Theme.small-font;
+                overflow: elide;
+            }
+        }
+}
+
+export component CpuGaugeWidget inherits Card {
+    title: "CPU";
+    property <length> size: min(self.inner-width, self.inner-height);
+    property <float> value: clamp(Metrics.cpu, 0, 0.9999);
+    property <length> stroke: max(4px, root.size / 12);
+    Path {
+        x: (root.inner-width - root.size) / 2;
+        y: (root.inner-height - root.size) / 2;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.border;
+        stroke-width: root.stroke;
+        MoveTo { x: 50; y: 6; }
+        ArcTo { x: 49.99; y: 6; radius-x: 44; radius-y: 44; large-arc: true; sweep: true; }
+    }
+    if root.value > 0.001: Path {
+        x: (root.inner-width - root.size) / 2;
+        y: (root.inner-height - root.size) / 2;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.level(Metrics.cpu);
+        stroke-width: root.stroke;
+        MoveTo { x: 50; y: 6; }
+        ArcTo {
+            x: 50 + 44 * Math.sin(root.value * 360deg);
+            y: 50 - 44 * Math.cos(root.value * 360deg);
+            radius-x: 44;
+            radius-y: 44;
+            large-arc: root.value > 0.5;
+            sweep: true;
+        }
+    }
+    Text {
+        x: 0;
+        y: 0;
+        width: root.inner-width;
+        height: root.inner-height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: round(Metrics.cpu * 100) + "%";
+        color: Theme.text;
+        font-size: max(Theme.small-font, min(Theme.value-font, root.size / 4));
+        font-weight: 700;
+    }
+}
+
+export component CpuCoresWidget inherits Card {
+    title: "Cores";
+    property <int> count: Metrics.cores.length;
+    // One row of bars when they can be at least 8 px wide, more rows otherwise.
+    property <int> cols: max(1, min(root.count, floor(root.inner-width / 8px)));
+    property <int> rows: max(1, ceil(root.count / root.cols));
+        for usage[i] in Metrics.cores: Rectangle {
+            // Note: inside `for`, `parent` is the Card, so use the inner box.
+            property <length> cw: (root.inner-width - (root.cols - 1) * 3px) / root.cols;
+            property <length> ch: (root.inner-height - (root.rows - 1) * 3px) / root.rows;
+            x: Math.mod(i, root.cols) * (self.cw + 3px);
+            y: floor(i / root.cols) * (self.ch + 3px);
+            width: self.cw;
+            height: self.ch;
+            border-radius: 2px;
+            background: Theme.border;
+            Rectangle {
+                y: parent.height * (1 - clamp(usage, 0, 1));
+                height: parent.height * clamp(usage, 0, 1);
+                width: parent.width;
+                border-radius: 2px;
+                background: Theme.level(usage);
+            }
+        }
+}
+
+export component SparklineWidget inherits Card {
+    in property <string> commands;
+    in property <string> commands-alt;
+    in property <string> caption;
+    in property <color> line: Theme.accent;
+        Path {
+            x: 0;
+            y: 0;
+            width: root.inner-width;
+            height: root.inner-height;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            commands: root.commands;
+            fit: fill;
+            stroke: root.line;
+            stroke-width: 2px;
+        }
+        if root.commands-alt != "": Path {
+            x: 0;
+            y: 0;
+            width: root.inner-width;
+            height: root.inner-height;
+            viewbox-width: 100;
+            viewbox-height: 100;
+            commands: root.commands-alt;
+            fit: fill;
+            stroke: Theme.accent-alt;
+            stroke-width: 2px;
+        }
+        Text {
+            x: root.inner-width - self.width;
+            y: 0;
+            text: root.caption;
+            color: Theme.text;
+            font-size: Theme.small-font;
+        }
+}
+
+export component MemoryWidget inherits Card {
+    title: "Memory";
+        VerticalLayout {
+            width: root.inner-width;
+            height: root.inner-height;
+            alignment: space-around;
+            HorizontalLayout {
+                Text { text: "RAM"; color: Theme.text-muted; font-size: Theme.small-font; }
+                Text { text: Metrics.mem-text; color: Theme.text; font-size: Theme.small-font; horizontal-alignment: right; overflow: elide; }
+            }
+            Bar { ratio: Metrics.mem-ratio; }
+            HorizontalLayout {
+                Text { text: "Swap"; color: Theme.text-muted; font-size: Theme.small-font; }
+                Text { text: Metrics.swap-text; color: Theme.text; font-size: Theme.small-font; horizontal-alignment: right; overflow: elide; }
+            }
+            Bar { ratio: Metrics.swap-ratio; }
+        }
+}
+
+export component NetworkWidget inherits Card {
+    title: "Network";
+        VerticalLayout {
+            width: root.inner-width;
+            height: root.inner-height;
+            alignment: space-around;
+            Text { text: "↓ " + Metrics.net-rx; color: Theme.accent; font-size: Theme.font; overflow: elide; }
+            Text { text: "↑ " + Metrics.net-tx; color: Theme.accent-alt; font-size: Theme.font; overflow: elide; }
+        }
+}
+
+export component ListWidget inherits Card {
+    in property <[ListRow]> items;
+    in property <int> max-rows: 8;
+    property <length> row-h: max(Theme.small-font * 1.6, 14px);
+    property <int> fit: max(1, floor(root.inner-height / root.row-h));
+    property <int> shown: min(root.max-rows, root.fit);
+        if root.items.length == 0: Text {
+            x: 0;
+            y: 0;
+            text: "n/a";
+            color: Theme.text-muted;
+            font-size: Theme.small-font;
+        }
+        for row[i] in root.items: Rectangle {
+            visible: i < root.shown;
+            x: 0;
+            y: i * root.row-h;
+            height: root.row-h;
+            width: root.inner-width;
+            Text {
+                x: 0;
+                width: parent.width * 0.55;
+                text: row.label;
+                color: Theme.text;
+                font-size: Theme.small-font;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                x: parent.width * 0.55;
+                width: parent.width * 0.45;
+                text: row.value;
+                color: Theme.text-muted;
+                font-size: Theme.small-font;
+                horizontal-alignment: right;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if row.ratio >= 0: Rectangle {
+                x: 0;
+                y: parent.height - 2px;
+                height: 2px;
+                width: parent.width * clamp(row.ratio, 0, 1);
+                background: Theme.level(row.ratio);
+            }
+        }
+}
+
+export component TextWidget inherits Card {
+    in property <string> value;
+        Text {
+            x: 0;
+            y: 0;
+            width: root.inner-width;
+            height: root.inner-height;
+            text: root.value;
+            color: Theme.text;
+            // Shrink to fit: ~0.6 em per character.
+            font-size: max(Theme.small-font, min(Theme.value-font, self.height * 0.5,
+                self.width / max(1, root.value.character-count) / 0.6));
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+}

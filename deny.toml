@@ -5,6 +5,10 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+# "Unmaintained" notices only fail the build for crates we depend on
+# directly; transitive ones (e.g. Slint -> accesskit -> zbus) are tracked
+# upstream. Vulnerabilities always fail, whatever the depth. See ADR-0009.
+unmaintained = "workspace"
 ignore = []
 
 [licenses]

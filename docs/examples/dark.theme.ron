@@ -1,0 +1,24 @@
+Theme(
+    version: 1,
+    name: "Dark",
+    palette: Palette(
+        background: "#0d1117",
+        surface: "#161b22",
+        border: "#30363d",
+        text: "#e6edf3",
+        text_muted: "#9ba3ad",
+        accent: "#58a6ff",
+        accent_alt: "#bc8cff",
+        good: "#3fb950",
+        warning: "#d29922",
+        critical: "#f85149",
+    ),
+    typography: Typography(
+        base_size_dp: 14,
+        title_pct: 85,
+        value_pct: 200,
+        small_pct: 80,
+    ),
+    radius_dp: 8,
+    spacing_dp: 8,
+)

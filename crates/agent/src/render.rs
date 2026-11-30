@@ -2,25 +2,8 @@
 
 use std::fmt::Write as _;
 
+pub use quasar_core::metrics::human_bytes;
 use quasar_core::metrics::{HostInfo, MetricsSnapshot};
-
-/// Formats a byte count with binary units (`1.5 GiB`).
-pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    #[allow(clippy::cast_precision_loss)] // display only
-    let mut v = bytes as f64;
-    let mut unit = 0;
-    while v >= 1024.0 && unit + 1 < UNITS.len() {
-        v /= 1024.0;
-        unit += 1;
-    }
-    let name = UNITS.get(unit).copied().unwrap_or("B");
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{v:.1} {name}")
-    }
-}
 
 fn pct(permille: u16) -> String {
     format!("{:>3}.{}%", permille / 10, permille % 10)
@@ -177,14 +160,6 @@ fn processes(o: &mut String, s: &MetricsSnapshot) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn bytes() {
-        assert_eq!(human_bytes(0), "0 B");
-        assert_eq!(human_bytes(1023), "1023 B");
-        assert_eq!(human_bytes(1536), "1.5 KiB");
-        assert_eq!(human_bytes(u64::MAX), "16.0 EiB");
-    }
 
     #[test]
     fn bars_and_percent() {

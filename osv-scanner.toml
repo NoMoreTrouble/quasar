@@ -1,0 +1,40 @@
+# osv-scanner configuration. Each exception has a reason and an expiry and is
+# reviewed when it expires. Policy: RustSec "unmaintained" notices block only
+# for direct dependencies (cargo-deny `unmaintained = "workspace"`, ADR-0010);
+# osv-scanner cannot tell them from vulnerabilities, so transitive ones are
+# listed here explicitly.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-06-30
+reason = "chrono unmaintained notice; transitive via Slint (i-slint-core). Not a vulnerability. Direct use replaced by jiff."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+ignoreUntil = 2027-06-30
+reason = "ttf-parser unmaintained notice; transitive via Slint font stack. Not a vulnerability."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-06-30
+reason = "zvariant unmaintained notice; transitive via Slint accessibility (accesskit/zbus). Not a vulnerability."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-06-30
+reason = "zbus_names unmaintained notice; transitive via Slint accessibility (accesskit/zbus). Not a vulnerability."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-06-30
+reason = "zvariant_derive unmaintained notice; transitive via Slint accessibility (accesskit/zbus). Not a vulnerability."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0441"
+ignoreUntil = 2027-06-30
+reason = "pin-utils unmaintained notice; transitive (futures ecosystem). Not a vulnerability."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+ignoreUntil = 2027-06-30
+reason = "bincode unmaintained notice; transitive build-time dependency of Slint's compiler. Not a vulnerability."

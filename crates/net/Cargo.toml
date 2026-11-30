@@ -1,0 +1,18 @@
+[package]
+name = "quasar-net"
+description = "Quasar network layer: framed transport and client sessions (std, tokio)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+quasar-core = { workspace = true, features = ["std"] }
+tokio = { workspace = true }
+thiserror = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

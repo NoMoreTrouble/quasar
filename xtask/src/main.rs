@@ -17,7 +17,18 @@ Commands:
   test    workspace tests
   deny    cargo-deny check (advisories, licences, bans, sources)
   fuzz    run the frame-decoder fuzzer for 60s (needs nightly + cargo-fuzz)
+  screenshots  render the UI snapshots and refresh docs/img/
 ";
+
+/// Snapshots copied into `docs/img/` for the README and the user guide.
+const DOC_SCREENSHOTS: &[&str] = &[
+    "dark-1920x1080",
+    "light-1280x720",
+    "high-contrast-1024x768",
+    "dark-800x480",
+    "dark-480x320",
+    "dark-1080x1920",
+];
 
 fn main() -> Result<()> {
     let task = std::env::args().nth(1);
@@ -30,6 +41,7 @@ fn main() -> Result<()> {
         Some("lint") => lint(),
         Some("test") => test(),
         Some("deny") => deny(true),
+        Some("screenshots") => screenshots(),
         Some("fuzz") => cargo(&[
             "+nightly",
             "fuzz",
@@ -77,6 +89,21 @@ fn deny(required: bool) -> Result<()> {
         return Ok(());
     }
     cargo(&["deny", "--all-features", "check"])
+}
+
+fn screenshots() -> Result<()> {
+    cargo(&["test", "-p", "quasar-ui", "--test", "snapshots"])?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let src = root.join("target/tmp/screenshots");
+    let dst = root.join("docs/img");
+    std::fs::create_dir_all(&dst)?;
+    for name in DOC_SCREENSHOTS {
+        let file = format!("{name}.png");
+        std::fs::copy(src.join(&file), dst.join(&file))
+            .with_context(|| format!("copying {file}"))?;
+        println!("xtask: docs/img/{file}");
+    }
+    Ok(())
 }
 
 fn cargo(args: &[&str]) -> Result<()> {

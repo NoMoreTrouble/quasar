@@ -1,0 +1,24 @@
+Theme(
+    version: 1,
+    name: "High contrast",
+    palette: Palette(
+        background: "#000000",
+        surface: "#000000",
+        border: "#ffffff",
+        text: "#ffffff",
+        text_muted: "#e0e0e0",
+        accent: "#00e5ff",
+        accent_alt: "#ffd700",
+        good: "#00ff7f",
+        warning: "#ffd400",
+        critical: "#ff8080",
+    ),
+    typography: Typography(
+        base_size_dp: 16,
+        title_pct: 85,
+        value_pct: 200,
+        small_pct: 80,
+    ),
+    radius_dp: 0,
+    spacing_dp: 8,
+)
