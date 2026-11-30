@@ -110,6 +110,16 @@ cargo xtask screenshots                 # rendering headless di tutti i profili 
 
 ## Note e debiti tecnici
 
+- ⚠️ **Crash intermittenti su questa macchina (i9-14900KF, microcode 0x137)**: il test di snapshot
+  è andato in segfault in circa il 10% delle esecuzioni, sempre in punti diversi di codice Rust
+  *sicuro* (codifica PNG, iteratori). L'ho riprodotto senza Slint con il solo crate `png` (4 crash
+  su 30), mentre in esecuzioni successive non è ricapitato (0 su 105, con e senza vincolo ai core).
+  ASAN non ha trovato scritture fuori limite prima dei crash, e nei log del kernel non ci sono
+  eventi MCE. Il quadro è compatibile con la nota instabilità dei Raptor Lake di 13ª/14ª
+  generazione, ma **non è dimostrato**. Consiglio: verificare con uno stress test (es. OCCT o
+  `stress-ng --cpu 32 --verify`) e, se gli errori si ripetono, rivolgersi alla garanzia Intel.
+  I runner CI non sono interessati.
+
 - I diagrammi Mermaid non sono ancora stati renderizzati con mermaid-cli: lo farà GitHub al
   primo push. Possibile job CI di validazione.
 - Su Windows le temperature via WMI spesso richiedono privilegi elevati: l'agent con privilegi
