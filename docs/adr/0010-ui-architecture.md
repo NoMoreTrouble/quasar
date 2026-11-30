@@ -40,6 +40,9 @@ Serve una UI Slint condivisa da desktop, Android ed ESP32 e guidata da layout e 
 avvisi di crate abbandonati fanno fallire la build solo per le dipendenze dirette; quelli
 indiretti (per esempio Slint → accesskit → zbus) si seguono a monte. Le vulnerabilità fanno
 sempre fallire la build, a qualsiasi profondità. `cargo audit` usa `--deny unsound --deny yanked`.
+`osv-scanner` non distingue gli avvisi "unmaintained" dalle vulnerabilità: gli avvisi indiretti
+sono elencati **uno per uno** in `osv-scanner.toml`, ciascuno con motivazione e scadenza
+(decisione del proprietario, 2026-12-01). Il job resta bloccante per qualsiasi rilievo nuovo.
 
 **Test della UI**: rendering headless con il renderer software di Slint (`MinimalSoftwareWindow`)
 per 9 profili × 3 temi, con controlli strutturali (frame non vuoto, varietà di colori) e salvataggio
