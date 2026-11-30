@@ -5,6 +5,7 @@
 //! models, the layout/theme schema, the grid layout engine and the protocol
 //! messages.
 //!
+//! - [`auth`]: roles and the authorisation rule;
 //! - [`metrics`]: fixed-point metric models with hard limits and validation;
 //! - [`protocol`]: versioned, canonical, length-prefixed frame codec;
 //! - [`layout`]: declarative layouts and the grid layout engine;
@@ -17,6 +18,7 @@ extern crate alloc;
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+pub mod auth;
 pub mod layout;
 pub mod metrics;
 pub mod protocol;

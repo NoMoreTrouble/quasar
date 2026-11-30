@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Role;
 use crate::metrics::{HostInfo, MetricsSnapshot, ValidationError, limits::MAX_LABEL_LEN};
 
 /// Current protocol version. Bumped on every incompatible change; v0 makes
@@ -41,9 +42,10 @@ impl Envelope {
 /// Messages of the protocol. Variants are only ever *appended*: postcard
 /// encodes the variant index, so reordering would break the wire format.
 ///
-/// Session flow (see `docs/protocol.md`): the client sends [`Payload::Hello`]
-/// first, the agent answers [`Payload::Welcome`]; then the client may
-/// [`Payload::Subscribe`] to receive [`Payload::Metrics`] periodically.
+/// Every frame travels inside an authenticated Noise session (ADR-0011).
+/// Paired devices start with [`Payload::Hello`] → [`Payload::Welcome`] and may
+/// then [`Payload::Subscribe`]; unpaired devices may only run the pairing
+/// exchange ([`Payload::PairStart`] … [`Payload::Paired`]). See `docs/protocol.md`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Payload {
     /// Liveness probe; the peer answers with [`Payload::Pong`] and the same nonce.
@@ -69,6 +71,45 @@ pub enum Payload {
     /// The peer violated the protocol; the sender closes the connection
     /// after sending it, except for [`ErrorCode::UnexpectedMessage`].
     Error(ErrorCode),
+    /// Pairing step 1 (client → agent).
+    PairStart(PairStart),
+    /// Pairing step 2 (agent → client).
+    PairReply(PairReply),
+    /// Pairing step 3 (client → agent).
+    PairFinish(PairFinish),
+    /// Pairing succeeded (agent → client); a normal session follows.
+    Paired {
+        /// Role granted to the new device.
+        role: Role,
+    },
+}
+
+/// Maximum size of a SPAKE2 message (the Ed25519 group uses 33 bytes).
+pub const MAX_SPAKE2_LEN: usize = 64;
+
+/// Pairing step 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairStart {
+    /// Human-readable name of the device being paired.
+    pub client_name: String,
+    /// SPAKE2 message (side A).
+    pub spake2: Vec<u8>,
+}
+
+/// Pairing step 2.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairReply {
+    /// SPAKE2 message (side B).
+    pub spake2: Vec<u8>,
+    /// Agent key confirmation, bound to the Noise handshake hash.
+    pub confirm: [u8; 32],
+}
+
+/// Pairing step 3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairFinish {
+    /// Client key confirmation, bound to the Noise handshake hash.
+    pub confirm: [u8; 32],
 }
 
 /// Client greeting.
@@ -83,6 +124,8 @@ pub struct Hello {
 pub struct Welcome {
     /// Static description of the agent host.
     pub host: HostInfo,
+    /// Role of the connected device.
+    pub role: Role,
 }
 
 /// Metrics subscription.
@@ -111,6 +154,14 @@ pub enum ErrorCode {
     TooManyConnections,
     /// The peer was silent for too long.
     Timeout,
+    /// The device is not paired with this agent.
+    NotPaired,
+    /// No pairing window is open (or it expired).
+    PairingClosed,
+    /// The pairing code or confirmation was wrong.
+    PairingFailed,
+    /// The device's role does not allow the request.
+    Forbidden,
 }
 
 impl Payload {
@@ -126,6 +177,21 @@ impl Payload {
                 })
             }
             Self::Welcome(w) => w.host.validate(),
+            Self::PairStart(p) if p.client_name.len() > MAX_LABEL_LEN => {
+                Err(ValidationError::LabelTooLong {
+                    field: "pair.client_name",
+                })
+            }
+            Self::PairStart(PairStart { spake2, .. })
+            | Self::PairReply(PairReply { spake2, .. })
+                if spake2.len() > MAX_SPAKE2_LEN =>
+            {
+                Err(ValidationError::TooMany {
+                    field: "pair.spake2",
+                    len: spake2.len(),
+                    max: MAX_SPAKE2_LEN,
+                })
+            }
             Self::Metrics(m) => m.validate(),
             _ => Ok(()),
         }
