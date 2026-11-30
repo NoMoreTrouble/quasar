@@ -24,7 +24,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --locked -p quasar-agent --target ${{ matrix.target }}
+      - name: System libraries for Slint (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libfontconfig1-dev
+      - run: cargo build --release --locked -p quasar-agent -p quasar-desktop --target ${{ matrix.target }}
         env:
           # Reproducibility: no absolute paths of the runner in the binary.
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=/build
@@ -32,6 +35,7 @@ jobs:
         run: |
           mkdir dist
           cp "target/${{ matrix.target }}/release/quasar-agent${{ matrix.ext }}" "dist/quasar-agent-${{ matrix.target }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/quasar${{ matrix.ext }}" "dist/quasar-${{ matrix.target }}${{ matrix.ext }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bin-${{ matrix.target }}
@@ -67,7 +71,7 @@ jobs:
           done
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/quasar-agent-*
+          subject-path: dist/quasar-*
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
