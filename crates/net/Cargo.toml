@@ -11,8 +11,14 @@ publish.workspace = true
 
 [dependencies]
 quasar-core = { workspace = true, features = ["std"] }
+quasar-security.workspace = true
 tokio = { workspace = true }
 thiserror = { workspace = true, features = ["std"] }
+snow = { version = "0.10.1", default-features = false, features = ["default-resolver-crypto"] }
+mdns-sd = "0.22"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
