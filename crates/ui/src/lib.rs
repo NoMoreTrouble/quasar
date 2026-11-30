@@ -29,7 +29,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 pub use generated::{
-    DashboardWindow, DiscoveredRow, ListRow, MainWindow, Metrics, Theme, WidgetItem,
+    ContainerRow, DashboardWindow, DiscoveredRow, ListRow, LogRow, MainWindow, Metrics, Theme,
+    WidgetItem,
 };
 use quasar_core::layout::{LayoutDoc, Viewport, compute};
 use quasar_core::metrics::{GpuMetrics, HostInfo, LoadAverage, MetricsSnapshot, human_bytes};
@@ -328,6 +329,55 @@ fn gpu_row(gpu: &GpuMetrics) -> ListRow {
         format!("{usage}{mem}"),
         gpu.usage_permille.map_or(-1.0, ratio),
     )
+}
+
+/// One-line summary of a container for list widgets.
+pub fn container_summary(c: &quasar_core::containers::ContainerInfo) -> String {
+    use quasar_core::containers::ContainerState as S;
+    let state = match c.state {
+        S::Running => "running",
+        S::Paused => "paused",
+        S::Restarting => "restarting",
+        S::Exited => "exited",
+        S::Created => "created",
+        S::Removing => "removing",
+        S::Dead => "dead",
+        S::Unknown => "unknown",
+    };
+    match (c.cpu_permille, c.mem_bytes) {
+        (Some(cpu), Some(mem)) => {
+            format!(
+                "{state} · {}.{}% · {}",
+                cpu / 10,
+                cpu % 10,
+                human_bytes(mem)
+            )
+        }
+        _ => state.to_owned(),
+    }
+}
+
+/// Pushes the container list into the `Metrics` global (dashboard widget).
+pub fn apply_containers<C>(component: &C, list: &quasar_core::containers::ContainerList)
+where
+    C: ComponentHandle,
+    for<'a> Metrics<'a>: Global<'a, C>,
+{
+    let items = if list.available {
+        list.containers
+            .iter()
+            .map(|c| {
+                row(
+                    c.name.as_str(),
+                    container_summary(c),
+                    c.cpu_permille.map_or(-1.0, ratio),
+                )
+            })
+            .collect()
+    } else {
+        vec![row("Docker not available", "", -1.0)]
+    };
+    Metrics::get(component).set_containers(rows(items));
 }
 
 /// Runs the layout engine for a window of `width`×`height` logical pixels at

@@ -28,6 +28,7 @@ const DOC_SCREENSHOTS: &[&str] = &[
     "dark-800x480",
     "dark-480x320",
     "dark-1080x1920",
+    "containers-view-1280x720",
 ];
 
 fn main() -> Result<()> {
@@ -93,6 +94,7 @@ fn deny(required: bool) -> Result<()> {
 
 fn screenshots() -> Result<()> {
     cargo(&["test", "-p", "quasar-ui", "--test", "snapshots"])?;
+    cargo(&["test", "-p", "quasar-ui", "--test", "containers_view"])?;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let src = root.join("target/tmp/screenshots");
     let dst = root.join("docs/img");

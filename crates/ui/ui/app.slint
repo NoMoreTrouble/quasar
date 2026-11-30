@@ -5,6 +5,108 @@ import { Theme, Metrics, WidgetItem, Dashboard } from "dashboard.slint";
 
 export { Theme, Metrics, WidgetItem, ListRow, DashboardWindow } from "dashboard.slint";
 
+// One container in the desktop Containers view.
+export struct ContainerRow {
+    id: string,
+    name: string,
+    image: string,
+    summary: string,
+    running: bool,
+    paused: bool,
+}
+
+// One log line.
+export struct LogRow {
+    stderr: bool,
+    text: string,
+}
+
+// Containers view: list with role-aware actions and a log pane.
+component ContainersView inherits Rectangle {
+    in property <[ContainerRow]> rows;
+    in property <bool> available;
+    in property <int> role; // 0 viewer, 1 operator, 2 admin
+    in property <string> status;
+    in property <[LogRow]> log-rows;
+    in property <string> logs-title;
+    callback action(string, string);
+    callback logs-open(string, string);
+    callback logs-close();
+    background: Theme.background;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            Text {
+                text: !root.available ? "Docker is not available on this host."
+                    : root.rows.length == 0 ? "No containers." : root.rows.length + " containers";
+                color: Theme.text-muted;
+                horizontal-stretch: 1;
+            }
+            Text { text: root.status; color: Theme.text-muted; }
+        }
+        ListView {
+            vertical-stretch: 2;
+            for c in root.rows: Rectangle {
+                height: 44px;
+                border-color: Theme.border;
+                border-width: 1px;
+                border-radius: 6px;
+                background: Theme.surface;
+                HorizontalLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    Rectangle {
+                        width: 8px;
+                        Rectangle {
+                            width: 8px; height: 8px; border-radius: 4px;
+                            background: c.running ? Theme.good : c.paused ? Theme.warning : Theme.border;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text { text: c.name; color: Theme.text; font-weight: 700; overflow: elide; }
+                        Text { text: c.image + " · " + c.summary; color: Theme.text-muted; font-size: Theme.small-font; overflow: elide; }
+                    }
+                    if !c.running && !c.paused: Button { text: "Start"; enabled: root.role >= 1; clicked => { root.action(c.id, "start"); } }
+                    if c.running: Button { text: "Stop"; enabled: root.role >= 1; clicked => { root.action(c.id, "stop"); } }
+                    if c.running: Button { text: "Restart"; enabled: root.role >= 1; clicked => { root.action(c.id, "restart"); } }
+                    if c.running: Button { text: "Pause"; enabled: root.role >= 1; clicked => { root.action(c.id, "pause"); } }
+                    if c.paused: Button { text: "Resume"; enabled: root.role >= 1; clicked => { root.action(c.id, "unpause"); } }
+                    Button { text: "Logs"; enabled: root.role >= 1; clicked => { root.logs-open(c.id, c.name); } }
+                    if root.role >= 2 && (c.running || c.paused): Button { text: "Kill"; clicked => { root.action(c.id, "kill"); } }
+                    if root.role >= 2 && !c.running && !c.paused: Button { text: "Remove"; clicked => { root.action(c.id, "remove"); } }
+                }
+            }
+        }
+        if root.logs-title != "": Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: 6px;
+            VerticalLayout {
+                padding: 6px;
+                HorizontalLayout {
+                    Text { text: "Logs — " + root.logs-title; color: Theme.text; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                    Button { text: "Close"; clicked => { root.logs-close(); } }
+                }
+                ListView {
+                    for l in root.log-rows: Text {
+                        text: l.text;
+                        color: l.stderr ? Theme.warning : Theme.text;
+                        font-family: "monospace";
+                        font-size: Theme.small-font;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
 // An agent found on the LAN (desktop pairing dialog).
 export struct DiscoveredRow {
     name: string,
@@ -18,6 +120,18 @@ export component MainWindow inherits Window {
     in property <[DiscoveredRow]> discovered;
     in property <string> pair-status;
     in property <bool> pairing-busy;
+    in-out property <int> view: 0; // 0 dashboard, 1 containers
+    in property <[ContainerRow]> container-rows;
+    in property <bool> docker-available: true;
+    in property <int> role: 0;
+    in property <string> action-status;
+    in property <[LogRow]> log-rows;
+    in property <string> logs-title;
+    in property <string> confirm-text;
+    callback container-action(string, string);
+    callback logs-open(string, string);
+    callback logs-close();
+    callback confirm-answer(bool);
     callback host-selected(int);
     callback pair-requested(string, string);
     callback pair-dialog-opened();
@@ -68,6 +182,16 @@ export component MainWindow inherits Window {
                     selected => { root.host-selected(self.current-index); }
                 }
                 Button {
+                    text: "Dashboard";
+                    primary: root.view == 0;
+                    clicked => { root.view = 0; }
+                }
+                Button {
+                    text: "Containers";
+                    primary: root.view == 1;
+                    clicked => { root.view = 1; }
+                }
+                Button {
                     text: "+ Agent";
                     clicked => {
                         root.pair-dialog-opened();
@@ -86,9 +210,52 @@ export component MainWindow inherits Window {
                 }
             }
         }
-        Dashboard {
+        if root.view == 0: Dashboard {
             widgets: root.widgets;
             vertical-stretch: 1;
+        }
+        if root.view == 1: ContainersView {
+            vertical-stretch: 1;
+            rows: root.container-rows;
+            available: root.docker-available;
+            role: root.role;
+            status: root.action-status;
+            log-rows: root.log-rows;
+            logs-title: root.logs-title;
+            action(id, op) => { root.container-action(id, op); }
+            logs-open(id, name) => { root.logs-open(id, name); }
+            logs-close => { root.logs-close(); }
+        }
+    }
+
+    // Explicit confirmation of destructive container actions (the agent
+    // refuses them without the token this dialog releases).
+    public function ask-confirm() {
+        confirm-dialog.show();
+    }
+
+    confirm-dialog := PopupWindow {
+        x: (root.width - 380px) / 2;
+        y: 80px;
+        width: 380px;
+        close-policy: no-auto-close;
+        Rectangle {
+            background: Theme.surface;
+            border-color: Theme.critical;
+            border-width: 2px;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                Text { text: "Confirm destructive action"; font-size: 16px; font-weight: 700; color: Theme.critical; }
+                Text { text: root.confirm-text; color: Theme.text; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    Button { text: "Cancel"; clicked => { root.confirm-answer(false); confirm-dialog.close(); } }
+                    Button { text: "Confirm"; primary: true; clicked => { root.confirm-answer(true); confirm-dialog.close(); } }
+                }
+            }
         }
     }
 
