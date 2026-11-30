@@ -1,6 +1,6 @@
 # Threat model: Quasar
 
-- **Versione**: v0.3 (Milestone 3), 2026-11-30
+- **Versione**: v0.4 (Milestone 4), 2026-12-01
 - **Metodo**: STRIDE per elemento e per flusso, sul diagramma dei trust boundary
 - **Revisione**: a ogni milestone (BRIEF §5); la storia delle revisioni è in fondo
 
@@ -111,16 +111,20 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 | E | Dispositivo revocato che resta connesso | Peer store riletto al cambio del file; le sessioni del revocato vengono chiuse al tick successivo | I, T (`revocation_closes_the_running_session`) |
 | E | Escalation di ruolo | Regola `authorize(role, action)` centralizzata e testata; il ruolo viene riletto durante la sessione | I, T (`authorisation_matrix`); azioni Docker in M4 |
 
-### 3.4 Agent e Docker (M1, M4)
+### 3.4 Agent e Docker (ADR-0012)
 
 | STRIDE | Minaccia | Mitigazione | Stato |
 |---|---|---|---|
-| E | Un client usa l'agent come proxy verso il socket Docker | Il socket non è mai esposto; API in allowlist (list/inspect/start/stop/restart/logs/stats); niente `exec`, niente creazione di container, niente bind mount nella v1 | P (M4) |
-| E | Un viewer esegue azioni distruttive | RBAC per dispositivo: viewer (lettura), operator (start/stop/restart), admin (azioni distruttive e gestione dei dispositivi) + conferma esplicita in UI | P (M3/M4) |
-| E | Compromissione dell'agent = root | Agent con utente dedicato e servizio con hardening (systemd `NoNewPrivileges`, `ProtectSystem=strict`, `CapabilityBoundingSet=` vuoto, accesso al socket tramite gruppo dedicato); launchd/Windows Service equivalenti | P (M8) |
-| I | Leak di segreti dai log dei container | I log viaggiano solo su canale cifrato verso ruoli ≥ operator; avviso nella UI | P (M4) |
-| R | Azioni senza traccia | Audit log append-only per ogni azione (chi, cosa, quando, esito) | P (M4) |
-| D | Richieste costose (log follow, stats) che saturano l'agent | Limiti di stream concorrenti per client, backpressure | P (M4) |
+| E | Un client usa l'agent come proxy verso il socket Docker | Il socket non è mai esposto; trait `ContainerEngine` con 7 operazioni fisse; niente `exec`, create, pull, build, bind mount; container solo per ID completo (nessuna stringa del client nel path dell'API Docker) | I, T (`allowlist_against_real_docker`, `container_id_parsing`) |
+| E | Un viewer o un operator esegue azioni oltre il proprio ruolo | `authorize(role, op.action())` lato agent per ogni richiesta; viewer: sola lettura; operator: start/stop/restart/pause; admin: kill/remove | I, T (`viewer_sees_list_with_stats_but_cannot_act`, `operator_controls_but_cannot_destroy`) |
+| T | Azione distruttiva senza che l'utente l'abbia voluta (bug UI, client malevolo) | Conferma imposta dal protocollo: token monouso da 30 s legato a sessione, container e operazione | I, T (`destructive_actions_need_a_one_time_confirmation`) |
+| T | Replay di un comando (anche dentro la stessa sessione) | Nonce Noise + `request_id` strettamente crescenti | I, T (`replayed_request_ids_and_unknown_containers_are_refused`) |
+| T | Distruzione di dati | `remove` senza `force` (solo container fermi) e senza `v` (volumi conservati) | I, T |
+| I | Leak di segreti dai log dei container | Log solo per operator+, apertura registrata nell'audit log | I, T (`logs_need_operator_and_stream_lines`) |
+| R | Azioni senza traccia | `audit.log` JSON lines 0600 con dispositivo, ruolo, azione, target, esito (anche negate/fallite); pairing registrato | I, T (`every_action_is_audited`, `appends_json_lines_and_rotates`) |
+| D | Richieste costose (log, stats) che saturano l'agent | Un solo follow di log per sessione, blocchi limitati, scarto con conteggio se il client è lento; stats solo per i container in esecuzione (≤ 48) | I |
+| D | Docker assente o bloccato | L'agent continua; `available: false`; timeout di 30 s sulle azioni | I, T (`docker_unavailable_is_reported`) |
+| E | Compromissione dell'agent = root | Agent con utente dedicato e hardening del servizio (M8); accesso al socket tramite gruppo `docker` | P (M8) |
 
 ### 3.5 App desktop e Android (M2, M5)
 
@@ -157,7 +161,8 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 
 1. **Noise vs mTLS**: deciso con ADR-0011 (Noise XX).
 2. **Secure Boot vs GPLv3**: va definita la procedura che rispetta le "Installation Information" (ADR-0002).
-3. **Log dei container**: possono contenere segreti; si valuta un filtro/redaction opzionale (M4).
+3. **Log dei container**: possono contenere segreti; mitigato riservandoli agli operator e
+   registrandone l'apertura. Un filtro di redaction resta un'idea per il futuro.
 4. **Revoca**: `quasar-agent peers revoke` (o un admin, in futuro dalla UI); il dispositivo revocato
    viene disconnesso. Un dispositivo rubato *prima* della revoca conserva le metriche già viste.
 5. **Dipendenza con advisory ignorato**: spake2 0.4 → curve25519-dalek 4.1.3 (RUSTSEC-2026-0620,
@@ -193,7 +198,11 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 | Replay e manomissione via proxy MITM | agent `replayed_message_kills_the_session`, `tampered_message_kills_the_session` | I |
 | Agent impersonato (chiave pinnata diversa) | agent `pinned_key_mismatch_is_detected` | I |
 | Revoca durante la sessione | agent `revocation_closes_the_running_session` | I |
-| Escalation di ruolo | core `authorisation_matrix`; test end-to-end sulle azioni Docker in M4 | parziale |
+| Escalation di ruolo | core `authorisation_matrix`; agent `viewer_sees_list_with_stats_but_cannot_act`, `operator_controls_but_cannot_destroy` | I |
+| Conferma delle azioni distruttive (token monouso, legato, con scadenza) | agent `destructive_actions_need_a_one_time_confirmation` | I |
+| Replay applicativo dei comandi | agent `replayed_request_ids_and_unknown_containers_are_refused` | I |
+| Audit log completo | agent `every_action_is_audited` | I |
+| Allowlist contro Docker reale | agent `allowlist_against_real_docker` (job CI `docker`) | I |
 
 ## Storia delle revisioni
 
@@ -201,5 +210,6 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 |---|---|---|
 | v0 | 2026-11-29 | Prima stesura (M0): asset, trust boundary, STRIDE per componente, test negativi del codec |
 | v0.1 | 2026-11-30 | M1: trasporto v0 solo loopback (ADR-0008), limiti di sessione e dei contenuti, nuovi test negativi |
+| v0.4 | 2026-12-01 | M4: Docker in allowlist, conferme imposte dal protocollo, anti-replay applicativo, audit log |
 | v0.3 | 2026-11-30 | M3: Noise XX, pairing SPAKE2, chiavi pinnate, solo LAN, revoca a caldo, mDNS non fidato; test di replay e manomissione via MITM |
 | v0.2 | 2026-11-30 | M2: layout/temi da file (validazione, fuzzing), politica "unmaintained" (ADR-0010), `unsafe` confinato al codice generato da Slint |

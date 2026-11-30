@@ -3,7 +3,7 @@
 - **Versione corrente**: **v0, instabile**: nessuna garanzia di compatibilità finché non
   viene marcata v1 (dopo v1 i breaking change richiedono l'approvazione del proprietario, BRIEF §1).
 - Implementazione: `crates/core/src/protocol.rs`, `crates/core/src/metrics.rs`
-- Decisioni: [ADR-0007](adr/0007-frame-codec.md) (codec), [ADR-0008](adr/0008-transport-framing-and-loopback.md) (framing), [ADR-0011](adr/0011-secure-channel-and-pairing.md) (canale sicuro e pairing)
+- Decisioni: [ADR-0007](adr/0007-frame-codec.md) (codec), [ADR-0008](adr/0008-transport-framing-and-loopback.md) (framing), [ADR-0011](adr/0011-secure-channel-and-pairing.md) (canale sicuro e pairing), [ADR-0012](adr/0012-docker-integration.md) (Docker)
 
 ## 1. Trasporto
 
@@ -58,6 +58,15 @@ Regole di decodifica, applicate nell'ordine (`protocol::decode`):
 | 9 | `PairReply` | `spake2: bytes`, `confirm: [u8; 32]` | agent → client |
 | 10 | `PairFinish` | `confirm: [u8; 32]` | client → agent |
 | 11 | `Paired` | `role: Role` | agent → client |
+| 12 | `WatchContainers` | `interval_ms: u32` | client → agent |
+| 13 | `UnwatchContainers` | — | client → agent |
+| 14 | `Containers` | `ContainerList { available, containers[] }` | agent → client |
+| 15 | `ContainerAction` | `ActionRequest { request_id, container, op, confirm }` | client → agent |
+| 16 | `ConfirmRequired` | `request_id`, `token: [u8; 16]`, `expires_in_s` | agent → client |
+| 17 | `ActionResult` | `request_id`, `outcome: ActionOutcome` | agent → client |
+| 18 | `FollowLogs` | `container`, `tail: u16` (≤ 500) | client → agent |
+| 19 | `StopLogs` | — | client → agent |
+| 20 | `Logs` | `container`, `lines[]` (≤ 64 righe da ≤ 200 B) | agent → client |
 
 `Role`: `Viewer` (0), `Operator` (1), `Admin` (2).
 
@@ -112,6 +121,40 @@ Regole dell'agent:
 | Limite di connessioni raggiunto | connessione chiusa |
 
 **Intervallo effettivo** = `max(clamp(interval_ms, 250, 60 000), intervallo di campionamento)`.
+
+## Container (M4)
+
+- **ID**: sempre l'ID completo del container (32 byte, cioè le 64 cifre esadecimali di Docker);
+  nomi e prefissi non sono accettati.
+- **`ContainerOp`**: `Start`, `Stop`, `Restart`, `Pause`, `Unpause` (ruolo `operator`), `Kill`,
+  `Remove` (ruolo `admin`, **distruttive**). `Remove` non forza e conserva i volumi.
+- **`ActionOutcome`**: `Ok`, `Forbidden`, `NotFound`, `InvalidConfirmation`, `Replayed`,
+  `Failed(messaggio ≤ 160 B)`, `Unavailable`.
+- **`request_id`** strettamente crescenti per sessione, altrimenti `Replayed`.
+- **Conferma**: per `Kill`/`Remove` senza `confirm` l'agent risponde `ConfirmRequired` con un
+  token monouso (30 s, legato a sessione, container e operazione); l'azione va reinviata con
+  `confirm: Some(token)`.
+- **Log**: ruolo `operator`; un solo follow per sessione; righe in blocchi da ≤ 64 ogni ≤ 200 ms.
+  Se il client non tiene il passo le righe vengono scartate e segnalate con
+  `[quasar: N lines dropped]`.
+- **Elenco**: ≤ 48 container (prima quelli in esecuzione), con CPU (permille della macchina),
+  memoria e rete per quelli in esecuzione; `available: false` se Docker non è raggiungibile.
+
+```mermaid
+sequenceDiagram
+  participant C as Client (admin)
+  participant A as Agent
+  participant D as Docker
+  C->>A: ContainerAction { id: 7, container, Remove, confirm: None }
+  A-->>C: ConfirmRequired { 7, token, 30 s }
+  Note over C: dialogo di conferma nella UI
+  C->>A: ContainerAction { id: 8, container, Remove, confirm: token }
+  A->>A: ruolo ≥ admin · token valido · container presente
+  A->>D: DELETE /containers/{id} (senza force, senza v)
+  D-->>A: 204
+  A->>A: audit.log
+  A-->>C: ActionResult { 8, Ok }
+```
 
 ## Discovery
 
