@@ -49,6 +49,8 @@ jobs:
         env:
           ESP_IDF_SDKCONFIG_DEFAULTS: "sdkconfig.defaults;sdkconfig.qemu"
         run: cargo build --release --features qemu
+      - name: QEMU runtime libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libsdl2-2.0-0 libslirp0
       - name: QEMU smoke test (Slint + Ethernet + Noise XX)
         run: |
           python_env=$(ls -d .embuild/espressif/python_env/*/bin | head -1)

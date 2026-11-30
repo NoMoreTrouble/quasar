@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-11-29 · Branch corrente: `m0/foundations`_
+_Ultimo aggiornamento: 2026-11-30 · Branch corrente: `m1/core-agent` (M0 integrata in `main`)_
 
 ## Decisioni del proprietario
 
@@ -10,13 +10,15 @@ _Ultimo aggiornamento: 2026-11-29 · Branch corrente: `m0/foundations`_
 | 2026-11-29 | Board ESP32 | "Consigliami" → **ESP32-S3-N16R8** ([ADR-0004](docs/adr/0004-reference-hardware.md)) |
 | 2026-11-29 | Display | "Consigliami" → **480×320 SPI ST7796** + profilo **800×480 RGB** |
 | 2026-11-29 | Touch | **Opzionale** (supportato se presente, mai richiesto) |
+| 2026-11-30 | Licenza | **GPL-3.0-only** confermata |
+| 2026-11-30 | Hosting | GitHub, account **NoMoreTrouble** (`repository` aggiornato in `Cargo.toml`) |
 
 ## Milestone
 
 | # | Milestone | Stato |
 |---|---|---|
-| M0 | Fondamenta + spike ESP32 | 🟡 **completata in locale**, CI da verificare al primo push |
-| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | ⚪ da iniziare |
+| M0 | Fondamenta + spike ESP32 | 🟡 completata in locale, CI da verificare al primo push |
+| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | 🟡 **completata in locale**, CI da verificare al primo push |
 | M2 | App desktop, motore di layout, temi | ⚪ |
 | M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | ⚪ |
 | M4 | Docker | ⚪ |
@@ -48,27 +50,55 @@ cargo +nightly fuzz run --fuzz-dir fuzz decode_frame -- -max_total_time=60
 # Spike ESP32 in QEMU: vedi firmware-esp32/README.md, sezione "Spike in emulazione"
 ```
 
+## M1: dettaglio
+
+| Attività | Stato |
+|---|---|
+| Modelli delle metriche in virgola fissa con limiti e validazione (`quasar-core::metrics`) | ✅ |
+| Protocollo v0: `Hello`/`Welcome`/`Subscribe`/`Unsubscribe`/`Metrics`/`Error`, validazione in decodifica | ✅ |
+| Trasporto: prefisso u16 + postcard, solo loopback fino a M3 ([ADR-0008](docs/adr/0008-transport-framing-and-loopback.md)) | ✅ |
+| Collector sysinfo: CPU per core, RAM/swap, dischi + I/O, rete, GPU, temperature, processi, uptime, load | ✅ (testato su Linux; Windows/macOS coperti dalla CI) |
+| Server: handshake, sottoscrizione, limiti di connessione, timeout, cap alle violazioni, arresto pulito | ✅ |
+| CLI di debug: `run`, `watch` (testo/JSON), `snapshot` | ✅ |
+| Test: 14 core + 2 proptest + 6 unit agent + 15 end-to-end (inclusi i test di sicurezza negativi) | ✅ |
+| Documentazione: protocollo, ADR-0008, threat model v0.1, architettura, guide | ✅ |
+
+### Demo riproducibile (M1)
+
+```sh
+cargo xtask ci
+cargo run -p quasar-agent -- run &               # agent su 127.0.0.1:7878
+cargo run -p quasar-agent -- watch               # dashboard testuale live (Ctrl-C per uscire)
+cargo run -p quasar-agent -- watch --json --count 3
+cargo run -p quasar-agent -- run --listen 0.0.0.0:7878   # → rifiutato fino a M3
+```
+
 ## Prossimi passi
 
-1. **Pubblicare il repository** su GitHub (sostituire `OWNER` in `Cargo.toml`), far girare la CI
-   e correggere ciò che fallisce; applicare la branch protection (`CONTRIBUTING.md`).
-2. **M1**: modelli delle metriche in `quasar-core`, messaggi `Hello`/`Subscribe`/`MetricsSnapshot`,
-   raccolta con `sysinfo` nell'agent, CLI di debug (`quasar-agent watch`), fuzz target per i nuovi messaggi.
-3. Quando la board sarà disponibile: flash dello spike, misura di FPS e heap con il Wi-Fi, e
-   chiusura dell'ADR-0005 (da "proposta" ad "accettata").
+1. **Pubblicare il repository** come `NoMoreTrouble/quasar`, far girare la CI e correggere ciò che
+   fallisce; applicare la branch protection (`CONTRIBUTING.md`). Posso farlo io, se mi autorizzi
+   e installi `gh` (oppure crea il repository vuoto e faccio io il push).
+2. **M2**: crate `ui` (componenti `.slint` condivisi), motore di layout a griglia in `quasar-core`
+   con test parametrici su molte risoluzioni, schema di layout/tema (RON), temi predefiniti, app
+   desktop collegata all'agent locale, persistenza delle preferenze.
+3. Quando la board sarà disponibile: misure dello spike su hardware e chiusura dell'ADR-0005.
 
 ## Domande aperte per il proprietario
 
-1. **GPL-3.0-only vs GPL-3.0-or-later**: ho scelto `-only`, allineata a Slint
-   ([ADR-0002](docs/adr/0002-licensing-gplv3-slint.md)). Va bene così?
-2. **Hosting**: GitHub come previsto dal BRIEF? Con quale owner/nome del repository?
-3. **Board**: se ne compri una, la N16R8 con ST7796 (o una board S3 con 800×480 integrato) è
+1. **Repository pubblico o privato** su GitHub? Con un repository privato alcune funzioni gratuite
+   (CodeQL, secret scanning, Scorecard pubblicato) richiedono GitHub Advanced Security, cioè un
+   servizio a pagamento (BRIEF §1 punto 5).
+2. **Board**: se ne compri una, la N16R8 con ST7796 (o una board S3 con 800×480 integrato) è
    compatibile con tutto quanto fatto finora.
 
 ## Note e debiti tecnici
 
 - I diagrammi Mermaid non sono ancora stati renderizzati con mermaid-cli: lo farà GitHub al
-  primo push. Possibile job CI di validazione in M1.
+  primo push. Possibile job CI di validazione.
+- Su Windows le temperature via WMI spesso richiedono privilegi elevati: l'agent con privilegi
+  minimi (M8) potrebbe non vederle. Va documentato quando avremo l'installer.
+- postcard non è auto-descrittivo: aggiungere campi ai modelli rompe il wire format. Accettabile
+  in v0; strategia di estensibilità da decidere prima di v1 (`docs/protocol.md` §5).
 - Lo spike firmware dipende da `snow` 0.10 → `curve25519-dalek` 4.1.3 (RUSTSEC-2026-0620: riguarda
   solo il backend AVX-512, non usato sull'ESP32 né per X25519). Il firmware non è ancora sotto
   `cargo-deny`; lo sarà in M6.

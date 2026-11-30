@@ -67,8 +67,24 @@ flowchart TB
   fuzz["fuzz/"] --> core
 ```
 
-Stato M0: esistono `quasar-core` (codec dei frame), `quasar-security` (identità e fingerprint),
-`quasar-agent` (scheletro CLI), `xtask`, `fuzz/` e lo spike firmware.
+Stato M1:
+- `quasar-core`: modelli delle metriche con limiti, protocollo v0 e codec;
+- `quasar-security`: identità e fingerprint;
+- `quasar-agent`: collector sysinfo, server di sessione solo loopback, client e CLI di debug;
+- inoltre `xtask`, `fuzz/` e lo spike firmware.
+
+### Componenti dell'agent (M1)
+
+```mermaid
+flowchart LR
+  subgraph agent["quasar-agent"]
+    col["collector<br/>SysinfoCollector<br/>(thread dedicato)"] -- "watch&lt;Snapshot&gt;" --> srv["server<br/>accept + limiti"]
+    srv --> s1["Session 1<br/>Hello→Welcome→Subscribe"]
+    srv --> s2["Session N"]
+    s1 -.-> tr["transport<br/>u16 len + postcard"]
+  end
+  cli["quasar-agent watch<br/>(client)"] -- "TCP 127.0.0.1:7878" --> s1
+```
 
 **Principio chiave (BRIEF §3)**: layout e temi sono **dati**. Il motore di layout a griglia vive in
 `quasar-core`, che è `no_std`, e calcola le coordinate di ogni widget per una data risoluzione.
