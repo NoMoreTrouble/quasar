@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-11-30 · Branch: `m2/desktop` (su `m1/core-agent`; `main` = M0, pubblicato su GitHub)_
+_Ultimo aggiornamento: 2026-11-30 · Branch: `m3/network` (in coda a PR #1 → #11 → M3)_
 
 ## Decisioni del proprietario
 
@@ -18,9 +18,9 @@ _Ultimo aggiornamento: 2026-11-30 · Branch: `m2/desktop` (su `m1/core-agent`; `
 | # | Milestone | Stato |
 |---|---|---|
 | M0 | Fondamenta + spike ESP32 | ✅ su `main`, CI verde (CI, Security, CodeQL, Scorecard) |
-| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | 🟡 completata, branch pubblicato; PR da aprire (serve `gh`) |
-| M2 | App desktop, motore di layout, temi | 🟡 **completata in locale** |
-| M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | ⚪ |
+| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | 🟡 PR #1, CI quasi tutta verde |
+| M2 | App desktop, motore di layout, temi | 🟡 PR #11 (in coda alla #1) |
+| M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | 🟡 **completata in locale** (issue #2–#9) |
 | M4 | Docker | ⚪ |
 | M5 | Android | ⚪ |
 | M6 | Firmware ESP32 | ⚪ |
@@ -93,22 +93,47 @@ cargo run -p quasar-desktop             # app desktop: ridimensiona la finestra 
 cargo xtask screenshots                 # rendering headless di tutti i profili → docs/img/
 ```
 
+## M3: dettaglio
+
+| Attività | Issue | Stato |
+|---|---|---|
+| ADR canale sicuro: Noise XX + SPAKE2 legato all'handshake ([ADR-0011](docs/adr/0011-secure-channel-and-pairing.md)) | #2 | ✅ |
+| Identità X25519 persistente: agent su file 0600, desktop nel keyring (ripiego su file) | #3 | ✅ |
+| Discovery mDNS `_quasar._tcp` (TXT non fidato) + aggiunta manuale | #4 | ✅ |
+| Pairing con codice monouso, finestra locale, limite di tentativi | #5 | ✅ |
+| Trasporto cifrato in `quasar-net`; agent in LAN (solo IP privati), niente più chiaro | #6 | ✅ |
+| Ruoli e revoca (`quasar-agent peers`), revoca a caldo | #7 | ✅ (gestione remota da admin: con la UI di M4/M7) |
+| Vista multi-host e pairing dall'app desktop | #8 | ✅ |
+| Test di sicurezza: non associato, pairing, replay e manomissione via MITM, chiave pinnata, revoca | #9 | ✅ |
+
+### Demo riproducibile (M3)
+
+```sh
+cargo run -p quasar-agent -- run &
+cargo run -p quasar-agent -- pair --role admin          # → codice
+cargo run -p quasar-agent -- --state-dir /tmp/c watch --addr 127.0.0.1:7878 --pair <codice> --count 3
+cargo run -p quasar-agent -- peers && cargo run -p quasar-agent -- discover
+cargo run -p quasar-desktop                             # "+ Agent" → pairing dalla UI
+```
+
 ## Prossimi passi
 
-1. Installare `gh` per aprire le PR (M1 → `main`, poi M2) e gestire issue e milestone su GitHub.
-2. **M3, rete**: discovery mDNS, identità persistente nel keyring, pairing (SPAKE2 o confronto
-   delle fingerprint), canale cifrato (ADR Noise vs mTLS), ruoli, vista multi-host. Sono
-   possibili domande per il proprietario (esposizione in LAN: è già prevista dal BRIEF, niente fuori LAN).
+1. Integrare le PR in ordine (#1 → #11 → M3) appena la CI è verde.
+2. **M4, Docker**: API ristretta in allowlist (`bollard`), lista/stato/azioni/log/statistiche,
+   autorizzazione per ruolo con conferma esplicita nella UI per le azioni distruttive, audit log.
 
 ## Domande aperte per il proprietario
 
-1. **Repository pubblico o privato** su GitHub? Con un repository privato alcune funzioni gratuite
-   (CodeQL, secret scanning, Scorecard pubblicato) richiedono GitHub Advanced Security, cioè un
-   servizio a pagamento (BRIEF §1 punto 5).
-2. **Board**: se ne compri una, la N16R8 con ST7796 (o una board S3 con 800×480 integrato) è
+1. **Board**: se ne compri una, la N16R8 con ST7796 (o una board S3 con 800×480 integrato) è
    compatibile con tutto quanto fatto finora.
 
 ## Note e debiti tecnici
+
+- **Advisory accettato**: `spake2` 0.4 → `curve25519-dalek` 4.1.3 (RUSTSEC-2026-0620, solo backend
+  AVX-512 con la nightly). Ignorato con motivazione in `deny.toml`, `.cargo/audit.toml` e
+  `osv-scanner.toml` fino al 2027-06-30 ([ADR-0011](docs/adr/0011-secure-channel-and-pairing.md)).
+- La gestione remota dei dispositivi (promozione/revoca da un client admin) non ha ancora una UI:
+  oggi si fa con `quasar-agent peers` sul PC dell'agent.
 
 - ⚠️ **Crash intermittenti su questa macchina (i9-14900KF, microcode 0x137)**: il test di snapshot
   è andato in segfault in circa il 10% delle esecuzioni, sempre in punti diversi di codice Rust

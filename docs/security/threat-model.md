@@ -1,6 +1,6 @@
 # Threat model: Quasar
 
-- **Versione**: v0.2 (Milestone 2), 2026-11-30
+- **Versione**: v0.3 (Milestone 3), 2026-11-30
 - **Metodo**: STRIDE per elemento e per flusso, sul diagramma dei trust boundary
 - **Revisione**: a ogni milestone (BRIEF §5); la storia delle revisioni è in fondo
 
@@ -75,37 +75,41 @@ flowchart LR
 
 Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da test automatici.
 
-### 3.1 Discovery mDNS (M3)
+### 3.1 Discovery mDNS
 
 | STRIDE | Minaccia | Mitigazione | Stato |
 |---|---|---|---|
-| S | Un attaccante annuncia un agent falso con lo stesso nome | Discovery ≠ fiducia: un annuncio porta solo un indirizzo; l'identità si verifica con la chiave associata durante il pairing (fingerprint/SPAKE2) e a ogni connessione | P (M3) |
-| T | TXT record manipolati (versione, porta) | TXT trattati come suggerimenti non fidati, validati e limitati in dimensione; mai usati per decisioni di sicurezza | P (M3) |
-| I | Gli annunci rivelano hostname e presenza del servizio | Annunci minimi: nessuna versione esatta, nessun dato utente; opzione per disattivare l'annuncio | P (M3) |
-| D | Flood di annunci, record giganti | Limiti sul numero di peer in cache, TTL, dimensione dei record | P (M3) |
+| S | Un attaccante annuncia un agent falso con lo stesso nome | Discovery ≠ fiducia: l'annuncio porta solo indirizzo e id breve; i client verificano la chiave pinnata nell'handshake (`AgentKeyMismatch`) o fanno il pairing | I, T (`pinned_key_mismatch_is_detected`) |
+| T | TXT manipolati (versione, id, indirizzi) | TXT validati (id = 16 hex, versione numerica), solo indirizzi privati, mai usati per decisioni di sicurezza | I, T (`key_ids_and_hostnames`) |
+| I | Gli annunci rivelano hostname e presenza del servizio | Annuncio minimo (nome host, versione, id pubblico della chiave); `--no-mdns` per disattivarlo | I |
+| D | Flood di annunci, record giganti | Al massimo 64 agent e 8 indirizzi ciascuno per ricerca, ricerca a tempo (≤ 30 s) | I |
 
-### 3.2 Pairing (M3)
-
-| STRIDE | Minaccia | Mitigazione | Stato |
-|---|---|---|---|
-| S | MITM durante il pairing | PAKE (SPAKE2) con codice mostrato a schermo, oppure confronto delle fingerprint (`quasar-security::Fingerprint`, 128 bit mostrati) | P (M3); fingerprint I |
-| S | Brute force del codice di pairing online | Codice monouso con scadenza (≤ 2 min), limite di tentativi e backoff, pairing attivabile solo per una finestra esplicita sull'agent | P (M3) |
-| E | Il dispositivo appena associato ottiene subito il ruolo admin | Ruolo di default `viewer`; la promozione richiede un'azione esplicita di un admin | P (M3) |
-| R | Pairing non tracciato | Evento di pairing nell'audit log (fingerprint, ruolo, ora) | P (M3/M4) |
-
-### 3.3 Canale di trasporto agent ↔ client (M1–M3)
+### 3.2 Pairing
 
 | STRIDE | Minaccia | Mitigazione | Stato |
 |---|---|---|---|
-| S | Client non associato si connette | Mutua autenticazione con chiavi statiche associate (Noise XX/IK o mTLS: ADR in M3); rifiuto prima di qualsiasi parsing applicativo. **Fino a M3**: l'agent ascolta solo su loopback (ADR-0008), quindi la LAN non raggiunge il servizio | I (loopback, T); P (M3) |
-| T | Modifica dei messaggi in transito | AEAD (ChaCha20-Poly1305 o AES-GCM) sul canale | P (M3); spike Noise su ESP32 ok (M0) |
-| T | Replay di comandi | Nonce/contatori del trasporto (Noise/TLS) + ID di richiesta monotoni lato applicativo per i comandi distruttivi | P (M3/M4) |
-| T | Downgrade di protocollo o di cifratura | Una sola suite crittografica fissa per versione di protocollo; nessuna negoziazione verso il basso; versione rifiutata se non supportata (`CodecError::UnsupportedVersion`) | I (versione), P (suite) |
-| I | Sniffing delle metriche e dei log | Cifratura obbligatoria; nessuna modalità in chiaro sulla rete, nemmeno in debug. Il trasporto v0 in chiaro è confinato al loopback (`ensure_loopback`) | I (loopback); P (M3) |
-| D | Frame enormi, decompression bomb, slowloris | `MAX_FRAME_LEN` = 16 KiB applicato al prefisso di lunghezza prima di allocare; timeout di handshake (5 s) e idle (120 s); limite di connessioni totali (32); massimo 8 violazioni per sessione; nessuna compressione nella v1. Limite per IP: in M3 | I, T |
-| D | Snapshot che esauriscono la memoria del client (in particolare l'ESP32) | Limiti per collezione e per etichetta in `metrics::limits`, validati in decodifica; snapshot massimo < 16 KiB | I, T |
-| D | Input malformato che manda in panic il parser | Decoder senza panic (fuzzing notturno + proptest), niente `unwrap` nei percorsi di rete (lint) | I, T |
-| T | Ambiguità di codifica (stesso messaggio, byte diversi) | Codifica canonica obbligatoria (`CodecError::NonCanonical`) | I, T |
+| S | MITM durante il pairing | SPAKE2 con identità = chiavi statiche e conferma HMAC legata all'hash dell'handshake Noise: un relay tra due sessioni fallisce anche con il codice giusto | I, T (`different_handshake_hash_fails`) |
+| S | Brute force del codice | 6 cifre, monouso, ≤ 10 min (default 2), max 5 tentativi falliti poi la finestra si chiude; solo tentativi online, uno per sessione | I, T (`wrong_code_fails_and_window_closes_after_five_attempts`, `pairing_code_is_single_use`) |
+| S | Pairing da remoto senza nessuno davanti al PC | La finestra si apre solo localmente (`quasar-agent pair` scrive `pairing.ron` 0600) | I, T (`pairing_without_window_is_refused`) |
+| T | Manomissione di `pairing.ron` (scadenza lontana) | Scadenze oltre 10 minuti rifiutate e file eliminato | I, T (`pairing_window_lifecycle`) |
+| E | Il dispositivo appena associato diventa admin | Ruolo deciso da chi apre la finestra (default `viewer`) | I |
+| R | Pairing non tracciato | Log `device paired` con fingerprint, nome e ruolo; audit log strutturato in M4 | parziale |
+
+### 3.3 Canale di trasporto agent ↔ client
+
+| STRIDE | Minaccia | Mitigazione | Stato |
+|---|---|---|---|
+| S | Client non associato si connette | Noise XX (mutua autenticazione con chiavi statiche); la chiave decide prima di qualsiasi parsing applicativo; i non associati possono solo fare il pairing | I, T (`unpaired_device_is_rejected`) |
+| S | Agent impersonato | Il client pinna la chiave dell'agent ricevuta con il pairing | I, T (`pinned_key_mismatch_is_detected`) |
+| T | Modifica dei messaggi in transito | AEAD ChaCha20-Poly1305 | I, T (`tampered_message_kills_the_session`) |
+| T | Replay, riordino, cancellazione | Nonce implicito strettamente crescente per direzione: ogni anomalia chiude la sessione | I, T (`replayed_message_kills_the_session`) |
+| T | Downgrade di protocollo o di cifratura | Una sola suite Noise per versione; versione di frame rifiutata se non supportata | I, T |
+| I | Sniffing | Tutto cifrato dopo l'handshake; identità statiche cifrate nell'handshake XX; nessun dato in chiaro | I, T (`plaintext_and_silent_clients_are_dropped`, `plaintext_client_is_rejected`) |
+| I | Agent raggiungibile da Internet (IP pubblico) | Connessioni accettate solo da indirizzi privati (RFC 1918, link-local, loopback, ULA) | I, T (`lan_policy`) |
+| D | Frame enormi, slowloris, flood | Limite del prefisso di lunghezza prima dell'allocazione (16 400 B cifrati, 1024 B nell'handshake); timeout di handshake 5 s e idle 120 s; max 32 sessioni; max 8 violazioni | I, T |
+| D | Input malformato che manda in panic il parser | Decoder senza panic (fuzzing + proptest), niente `unwrap` nei percorsi di rete | I, T |
+| E | Dispositivo revocato che resta connesso | Peer store riletto al cambio del file; le sessioni del revocato vengono chiuse al tick successivo | I, T (`revocation_closes_the_running_session`) |
+| E | Escalation di ruolo | Regola `authorize(role, action)` centralizzata e testata; il ruolo viene riletto durante la sessione | I, T (`authorisation_matrix`); azioni Docker in M4 |
 
 ### 3.4 Agent e Docker (M1, M4)
 
@@ -122,7 +126,7 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 
 | STRIDE | Minaccia | Mitigazione | Stato |
 |---|---|---|---|
-| I | Furto della chiave privata dal disco | Keyring di sistema (Secret Service/Keychain/Credential Manager); Android Keystore | P (M3/M5) |
+| I | Furto della chiave privata dal disco | App desktop: keyring di sistema (Secret Service/Keychain/Credential Manager), ripiego su file 0600 con avviso; agent: `identity.key` 0600 nella cartella di stato (utente dedicato in M8); Android Keystore in M5 | I (desktop/agent), P (M5) |
 | T | Layout/tema importato malevolo | File ≤ 256 KiB; schema validato con limiti (varianti, widget, griglia, span, sovrapposizioni, stringhe); file non validi ignorati; motore di layout senza panic e con risultati sempre dentro i limiti (proptest + fuzzing `layout`) | I, T |
 | D | Layout che rende la UI inutilizzabile | Il layout non valido non viene caricato (fallback al predefinito); il motore nasconde i widget invece di sovrapporli o farli uscire dallo schermo | I, T |
 | I | Accessibilità: testo illeggibile, informazione solo nel colore | Temi predefiniti verificati WCAG 2.1 AA (AAA per alto contrasto); percentuali sempre anche come testo | I, T |
@@ -151,11 +155,13 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 
 ## 4. Rischi residui e domande aperte
 
-1. **Noise vs mTLS** (M3): lo spike mostra che Noise XX gira sull'ESP32 con footprint minimo e
-   che rustls+ring non linka per Xtensa. La decisione arriverà con un ADR.
+1. **Noise vs mTLS**: deciso con ADR-0011 (Noise XX).
 2. **Secure Boot vs GPLv3**: va definita la procedura che rispetta le "Installation Information" (ADR-0002).
 3. **Log dei container**: possono contenere segreti; si valuta un filtro/redaction opzionale (M4).
-4. **Revoca**: serve definire come revocare un dispositivo associato perso o rubato (M3).
+4. **Revoca**: `quasar-agent peers revoke` (o un admin, in futuro dalla UI); il dispositivo revocato
+   viene disconnesso. Un dispositivo rubato *prima* della revoca conserva le metriche già viste.
+5. **Dipendenza con advisory ignorato**: spake2 0.4 → curve25519-dalek 4.1.3 (RUSTSEC-2026-0620,
+   solo backend AVX-512 su nightly). Accettato con motivazione (ADR-0011), da rivedere entro giugno 2027.
 
 ## 5. Test di sicurezza automatici
 
@@ -181,9 +187,13 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 | Motore di layout: rettangoli nel viewport, nessuna sovrapposizione, deterministico | `layout_props` (proptest), `resolution_sweep`, fuzz `layout` | I |
 | File di configurazione troppo grandi o non validi ignorati | app desktop `user_files_are_validated` | I |
 | Contrasto WCAG dei temi predefiniti | `theme::tests::builtin_themes_meet_wcag` | I |
-| Client non associato rifiutato | — | P (M3) |
-| Replay di un comando rifiutato | — | P (M3/M4) |
-| Escalation di ruolo (viewer → azione admin) rifiutata | — | P (M3/M4) |
+| Client non associato rifiutato | agent `unpaired_device_is_rejected` | I |
+| Pairing: codice errato, finestra chiusa, monouso, limite di tentativi | agent `pairing_*`, `wrong_code_fails_and_window_closes_after_five_attempts`; security `pairing::tests` | I |
+| MITM sul pairing (hash di handshake diversi) | security `different_handshake_hash_fails` | I |
+| Replay e manomissione via proxy MITM | agent `replayed_message_kills_the_session`, `tampered_message_kills_the_session` | I |
+| Agent impersonato (chiave pinnata diversa) | agent `pinned_key_mismatch_is_detected` | I |
+| Revoca durante la sessione | agent `revocation_closes_the_running_session` | I |
+| Escalation di ruolo | core `authorisation_matrix`; test end-to-end sulle azioni Docker in M4 | parziale |
 
 ## Storia delle revisioni
 
@@ -191,4 +201,5 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 |---|---|---|
 | v0 | 2026-11-29 | Prima stesura (M0): asset, trust boundary, STRIDE per componente, test negativi del codec |
 | v0.1 | 2026-11-30 | M1: trasporto v0 solo loopback (ADR-0008), limiti di sessione e dei contenuti, nuovi test negativi |
+| v0.3 | 2026-11-30 | M3: Noise XX, pairing SPAKE2, chiavi pinnate, solo LAN, revoca a caldo, mDNS non fidato; test di replay e manomissione via MITM |
 | v0.2 | 2026-11-30 | M2: layout/temi da file (validazione, fuzzing), politica "unmaintained" (ADR-0010), `unsafe` confinato al codice generato da Slint |

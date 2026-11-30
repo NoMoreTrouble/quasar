@@ -69,13 +69,13 @@ flowchart TB
   fuzz["fuzz/"] --> core
 ```
 
-Stato M2:
+Stato M3:
 - `quasar-core`: metriche, protocollo v0, **schema di layout + motore a griglia, temi**;
-- `quasar-security`: identità e fingerprint;
-- `quasar-net`: trasporto e client;
-- `quasar-agent`: collector, server di sessione solo loopback, CLI;
+- `quasar-security`: identità X25519, pairing SPAKE2, peer store e finestra di pairing;
+- `quasar-net`: trasporto Noise XX, client con chiave pinnata, discovery mDNS;
+- `quasar-agent`: collector, server di sessione autenticato (solo LAN), CLI `pair`/`peers`/`discover`/`watch`;
 - `quasar-ui`: libreria di widget Slint, dashboard e finestra desktop;
-- `quasar-desktop` (binario `quasar`): app desktop;
+- `quasar-desktop` (binario `quasar`): app desktop multi-host con pairing dalla UI;
 - inoltre `xtask`, `fuzz/` e lo spike firmware.
 
 ### Flusso dei dati nella UI (M2)
@@ -136,14 +136,14 @@ desktop e Android possono gestire più agent.
 
 ## 5. Sequenze
 
-### 5.1 Discovery *(bozza, M3)*
+### 5.1 Discovery (M3)
 
 ```mermaid
 sequenceDiagram
   participant A as Agent
   participant M as mDNS (LAN)
   participant C as Client
-  A->>M: annuncio _quasar._tcp (porta, id breve, versione protocollo)
+  A->>M: annuncio _quasar._tcp (porta, id = 16 hex della fingerprint, versione)
   C->>M: browse _quasar._tcp
   M-->>C: risposte (indirizzi, TXT)
   Note over C: il TXT è un suggerimento non fidato:<br/>validato e limitato
@@ -155,31 +155,37 @@ sequenceDiagram
   Note over C: fallback: aggiunta manuale per IP:porta
 ```
 
-### 5.2 Pairing *(bozza, M3; meccanismo definitivo con ADR)*
+### 5.2 Pairing (M3, ADR-0011)
 
 ```mermaid
 sequenceDiagram
   actor U as Utente
   participant A as Agent
-  participant C as Client
-  U->>A: abilita il pairing (finestra di 2 min)
-  A-->>U: mostra il codice monouso
-  U->>C: inserisce il codice
-  C->>A: PAKE (SPAKE2) con il codice
-  A-->>C: PAKE completato: chiave di sessione condivisa
-  C->>A: chiave pubblica statica del client (cifrata e autenticata)
-  A-->>C: chiave pubblica statica dell'agent
-  A->>A: salva il peer con ruolo = viewer, scrive l'audit log
-  Note over U,C: alternativa: confronto visivo delle fingerprint (128 bit)
+  participant C as Client (desktop / CLI)
+  U->>A: quasar-agent pair --role viewer
+  A-->>U: codice 123456 (monouso, 2 min)
+  U->>C: indirizzo dell'agent + codice
+  C->>A: handshake Noise XX (chiavi statiche cifrate)
+  Note over C,A: entrambi conoscono le chiavi statiche e l'hash h
+  C->>A: PairStart { nome, SPAKE2_A }
+  A-->>C: PairReply { SPAKE2_B, HMAC(K, agent ‖ h) }
+  C->>C: verifica la conferma dell'agent (codice errato o MITM → stop)
+  C->>A: PairFinish { HMAC(K, client ‖ h) }
+  A->>A: verifica → salva il peer (peers.ron) → chiude la finestra
+  A-->>C: Paired { role }
+  C->>C: pinna la chiave dell'agent
 ```
 
-### 5.3 Stream delle metriche *(bozza, M1/M3)*
+### 5.3 Stream delle metriche (M1, cifrato da M3)
 
 ```mermaid
 sequenceDiagram
   participant C as Client
   participant A as Agent
-  C->>A: handshake (mutua autenticazione)
+  C->>A: handshake Noise XX (mutua autenticazione)
+  A->>A: chiave del client nel peer store? (altrimenti solo pairing)
+  C->>A: Hello
+  A-->>C: Welcome { host, role }
   C->>A: Subscribe { metriche, intervallo }
   loop ogni intervallo
     A->>A: campiona (sysinfo, sensori, GPU)

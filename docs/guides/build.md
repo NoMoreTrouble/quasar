@@ -11,8 +11,12 @@ Su Linux l'app desktop (Slint) richiede gli header di fontconfig:
 cargo build --workspace
 cargo xtask ci          # fmt --check, clippy -D warnings, test, cargo-deny (se installato)
 cargo run -p quasar-agent -- snapshot [--json]       # campione locale, senza server
-cargo run -p quasar-agent -- run [--listen 127.0.0.1:7878] [--sample-ms 1000] [--top 15]
-cargo run -p quasar-agent -- watch [--addr 127.0.0.1:7878] [--interval-ms 1000] [--json] [--count N]
+cargo run -p quasar-agent -- run [--listen 0.0.0.0:7878] [--no-mdns] [--sample-ms 1000] [--top 15]
+cargo run -p quasar-agent -- pair [--role viewer|operator|admin] [--minutes 2]
+cargo run -p quasar-agent -- peers [list | revoke <fp> | role <fp> <ruolo>]
+cargo run -p quasar-agent -- discover
+cargo run -p quasar-agent -- watch [--addr IP:7878] [--pair CODICE] [--json] [--count N]
+# opzione globale: --state-dir <cartella> (default: ~/.local/share/quasar)
 cargo run -p quasar-agent -- fingerprint
 cargo run -p quasar-desktop                          # app desktop
 cargo xtask screenshots                              # test di snapshot UI + docs/img/
