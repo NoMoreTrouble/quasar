@@ -1,0 +1,63 @@
+// Data-driven dashboard: a repeater over the widgets placed by the layout
+// engine. MCU-compatible (used as-is by the ESP32 firmware in M6).
+import { Theme, Metrics, WidgetItem } from "globals.slint";
+import {
+    HostInfoWidget, CpuGaugeWidget, CpuCoresWidget, SparklineWidget, MemoryWidget,
+    NetworkWidget, ListWidget, TextWidget,
+} from "widgets.slint";
+
+export { Theme, Metrics, WidgetItem, ListRow } from "globals.slint";
+
+// Widget ids: must match `WidgetKind::id()` in quasar-core.
+export component Dashboard inherits Rectangle {
+    in property <[WidgetItem]> widgets;
+    background: Theme.background;
+
+    for w in root.widgets: Rectangle {
+        x: w.x;
+        y: w.y;
+        width: w.width;
+        height: w.height;
+        if w.kind == 0: HostInfoWidget { width: 100%; height: 100%; }
+        if w.kind == 1: CpuGaugeWidget { width: 100%; height: 100%; }
+        if w.kind == 2: CpuCoresWidget { width: 100%; height: 100%; }
+        if w.kind == 3: SparklineWidget {
+            width: 100%; height: 100%;
+            title: "CPU history";
+            commands: Metrics.cpu-history;
+            caption: round(Metrics.cpu * 100) + "%";
+        }
+        if w.kind == 4: MemoryWidget { width: 100%; height: 100%; }
+        if w.kind == 5: SparklineWidget {
+            width: 100%; height: 100%;
+            title: "Memory history";
+            commands: Metrics.mem-history;
+            line: Theme.accent-alt;
+            caption: round(Metrics.mem-ratio * 100) + "%";
+        }
+        if w.kind == 6: ListWidget { width: 100%; height: 100%; title: "Disks"; items: Metrics.disks; max-rows: w.rows; }
+        if w.kind == 7: NetworkWidget { width: 100%; height: 100%; }
+        if w.kind == 8: SparklineWidget {
+            width: 100%; height: 100%;
+            title: "Network history";
+            commands: Metrics.net-rx-history;
+            commands-alt: Metrics.net-tx-history;
+            caption: "↓ " + Metrics.net-rx;
+        }
+        if w.kind == 9: ListWidget { width: 100%; height: 100%; title: "GPU"; items: Metrics.gpus; max-rows: 4; }
+        if w.kind == 10: ListWidget { width: 100%; height: 100%; title: "Temperatures"; items: Metrics.temperatures; max-rows: 32; }
+        if w.kind == 11: ListWidget { width: 100%; height: 100%; title: "Processes"; items: Metrics.processes; max-rows: w.rows; }
+        if w.kind == 12: TextWidget { width: 100%; height: 100%; title: "Load"; value: Metrics.load; }
+        if w.kind == 13: TextWidget { width: 100%; height: 100%; title: ""; value: Metrics.clock; }
+    }
+}
+
+// Headless entry point for snapshot tests and the ESP32 (no window chrome).
+export component DashboardWindow inherits Window {
+    in property <[WidgetItem]> widgets;
+    callback relayout(length, length);
+    background: Theme.background;
+    changed width => { root.relayout(self.width, self.height); }
+    changed height => { root.relayout(self.width, self.height); }
+    Dashboard { widgets: root.widgets; width: 100%; height: 100%; }
+}

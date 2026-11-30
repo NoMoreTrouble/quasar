@@ -1,0 +1,90 @@
+// Desktop window: dashboard + toolbar (theme picker, About). Uses std-widgets,
+// so it is not compiled for the MCU.
+import { ComboBox, Button, AboutSlint, StandardButton } from "std-widgets.slint";
+import { Theme, Metrics, WidgetItem, Dashboard } from "dashboard.slint";
+
+export { Theme, Metrics, WidgetItem, ListRow, DashboardWindow } from "dashboard.slint";
+
+export component MainWindow inherits Window {
+    in property <[WidgetItem]> widgets;
+    in property <[string]> theme-names;
+    in-out property <int> theme-index: 0;
+    in property <string> version;
+    callback relayout(length, length);
+    callback theme-selected(int);
+
+    title: "Quasar";
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    min-width: 320px;
+    min-height: 240px;
+    background: Theme.background;
+
+    property <length> bar-h: 36px;
+    changed width => { root.relayout(self.width, self.height - root.bar-h); }
+    changed height => { root.relayout(self.width, self.height - root.bar-h); }
+
+    VerticalLayout {
+        Rectangle {
+            height: root.bar-h;
+            background: Theme.surface;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 8px;
+                Rectangle {
+                    width: 10px;
+                    Rectangle {
+                        width: 10px; height: 10px; border-radius: 5px;
+                        background: Metrics.connected ? Theme.good : Theme.warning;
+                    }
+                }
+                Text {
+                    text: Metrics.hostname + (Metrics.connected ? "" : " — " + Metrics.status);
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                ComboBox {
+                    width: 170px;
+                    model: root.theme-names;
+                    current-index <=> root.theme-index;
+                    selected => { root.theme-selected(self.current-index); }
+                }
+                Button {
+                    text: "About";
+                    clicked => { about.show(); }
+                }
+            }
+        }
+        Dashboard {
+            widgets: root.widgets;
+            vertical-stretch: 1;
+        }
+    }
+
+    about := PopupWindow {
+        x: (root.width - 380px) / 2;
+        y: 60px;
+        width: 380px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.surface;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: 8px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                Text { text: "Quasar " + root.version; font-size: 18px; font-weight: 700; color: Theme.text; }
+                Text {
+                    text: "Network task manager for your LAN.\nFree software under the GNU GPL v3.0.\nSource: https://github.com/NoMoreTrouble/quasar";
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                }
+                AboutSlint { }
+            }
+        }
+    }
+}

@@ -1,0 +1,71 @@
+// Data-driven state shared by every widget. Rust fills these globals from
+// the theme tokens and the latest metrics snapshot (crates/ui/src/lib.rs).
+// MCU-compatible: no std-widgets.
+
+export global Theme {
+    in property <color> background: #0d1117;
+    in property <color> surface: #161b22;
+    in property <color> border: #30363d;
+    in property <color> text: #e6edf3;
+    in property <color> text-muted: #9ba3ad;
+    in property <color> accent: #58a6ff;
+    in property <color> accent-alt: #bc8cff;
+    in property <color> good: #3fb950;
+    in property <color> warning: #d29922;
+    in property <color> critical: #f85149;
+    in property <length> font: 14px;
+    in property <length> title-font: 12px;
+    in property <length> value-font: 28px;
+    in property <length> small-font: 11px;
+    in property <length> radius: 8px;
+    in property <length> spacing: 8px;
+
+    // Status colour for a usage ratio (0..1).
+    public pure function level(ratio: float) -> color {
+        return ratio >= 0.9 ? critical : ratio >= 0.7 ? warning : good;
+    }
+}
+
+// One row of a list widget (disks, processes, temperatures, GPUs, network).
+export struct ListRow {
+    label: string,
+    value: string,
+    ratio: float, // 0..1, < 0 when there is no bar
+}
+
+// One widget instance computed by the layout engine (logical px).
+export struct WidgetItem {
+    kind: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    rows: int,
+}
+
+export global Metrics {
+    in property <bool> connected: false;
+    in property <string> status: "connecting…";
+    in property <string> hostname: "—";
+    in property <string> os: "";
+    in property <string> uptime: "";
+    in property <string> clock: "";
+    in property <float> cpu: 0;            // 0..1
+    in property <[float]> cores: [];       // 0..1 each
+    in property <string> load: "n/a";
+    in property <float> mem-ratio: 0;
+    in property <string> mem-text: "";
+    in property <float> swap-ratio: 0;
+    in property <string> swap-text: "";
+    in property <string> net-rx: "";
+    in property <string> net-tx: "";
+    // Sparklines: SVG path commands in a 0..100 × 0..100 viewbox.
+    in property <string> cpu-history: "";
+    in property <string> mem-history: "";
+    in property <string> net-rx-history: "";
+    in property <string> net-tx-history: "";
+    in property <[ListRow]> disks: [];
+    in property <[ListRow]> processes: [];
+    in property <[ListRow]> temperatures: [];
+    in property <[ListRow]> gpus: [];
+}
