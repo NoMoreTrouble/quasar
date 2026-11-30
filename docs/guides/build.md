@@ -3,6 +3,9 @@
 ## Host (agent, crate condivisi)
 
 Requisiti: `rustup`. La toolchain è fissata in `rust-toolchain.toml` e rustup la installa da sé.
+Su Linux l'app desktop (Slint) richiede gli header di fontconfig:
+`sudo apt install libfontconfig1-dev` (Debian/Ubuntu), `sudo pacman -S fontconfig` (Arch),
+`sudo dnf install fontconfig-devel` (Fedora).
 
 ```sh
 cargo build --workspace
@@ -11,6 +14,8 @@ cargo run -p quasar-agent -- snapshot [--json]       # campione locale, senza se
 cargo run -p quasar-agent -- run [--listen 127.0.0.1:7878] [--sample-ms 1000] [--top 15]
 cargo run -p quasar-agent -- watch [--addr 127.0.0.1:7878] [--interval-ms 1000] [--json] [--count N]
 cargo run -p quasar-agent -- fingerprint
+cargo run -p quasar-desktop                          # app desktop
+cargo xtask screenshots                              # test di snapshot UI + docs/img/
 RUST_LOG=debug cargo run -p quasar-agent -- run     # log dettagliati delle sessioni
 ```
 

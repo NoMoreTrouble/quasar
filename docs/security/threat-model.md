@@ -1,6 +1,6 @@
 # Threat model: Quasar
 
-- **Versione**: v0.1 (Milestone 1), 2026-11-30
+- **Versione**: v0.2 (Milestone 2), 2026-11-30
 - **Metodo**: STRIDE per elemento e per flusso, sul diagramma dei trust boundary
 - **Revisione**: a ogni milestone (BRIEF §5); la storia delle revisioni è in fondo
 
@@ -123,7 +123,9 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 | STRIDE | Minaccia | Mitigazione | Stato |
 |---|---|---|---|
 | I | Furto della chiave privata dal disco | Keyring di sistema (Secret Service/Keychain/Credential Manager); Android Keystore | P (M3/M5) |
-| T | Layout/tema importato malevolo | Schema validato con limiti (dimensione, numero di widget, profondità, stringhe), fuzzing del parser | P (M2) |
+| T | Layout/tema importato malevolo | File ≤ 256 KiB; schema validato con limiti (varianti, widget, griglia, span, sovrapposizioni, stringhe); file non validi ignorati; motore di layout senza panic e con risultati sempre dentro i limiti (proptest + fuzzing `layout`) | I, T |
+| D | Layout che rende la UI inutilizzabile | Il layout non valido non viene caricato (fallback al predefinito); il motore nasconde i widget invece di sovrapporli o farli uscire dallo schermo | I, T |
+| I | Accessibilità: testo illeggibile, informazione solo nel colore | Temi predefiniti verificati WCAG 2.1 AA (AAA per alto contrasto); percentuali sempre anche come testo | I, T |
 | S | App Android ripacchettizzata | APK firmato, verifica della firma documentata; MASVS-RESILIENCE valutato in M5 | P (M5) |
 
 ### 3.6 Pannello ESP32 (M6–M7)
@@ -142,7 +144,7 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 
 | STRIDE | Minaccia | Mitigazione | Stato |
 |---|---|---|---|
-| T | Dipendenza compromessa o vulnerabile | `cargo-deny` (advisories, fonti, ban), `cargo-audit`, `osv-scanner`, Dependabot, `Cargo.lock` nel repo, `--locked` in CI | I |
+| T | Dipendenza compromessa o vulnerabile | `cargo-deny` (advisories, fonti, ban), `cargo-audit`, `osv-scanner`, Dependabot, `Cargo.lock` nel repo, `--locked` in CI. Crate abbandonati: bloccanti se diretti (es. `chrono` sostituito con `jiff`), monitorati se indiretti (ADR-0010) | I |
 | T | Action GitHub compromessa | Action fissate per SHA, permessi minimi, `persist-credentials: false`, Scorecard | I |
 | I | Segreti committati | `gitleaks` in CI, `.gitignore` per chiavi e `.env`, credenziali Wi-Fi solo via env in fase di build | I |
 | T | Artefatti di release manomessi | Firma cosign keyless, provenance SLSA, SBOM CycloneDX, checksum | I (workflow), da verificare al primo tag |
@@ -175,6 +177,10 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 | Limite di violazioni di protocollo | agent `unexpected_messages_are_answered_then_limited` | I |
 | Limite di connessioni | agent `connection_limit` | I |
 | Ascolto su indirizzi non loopback rifiutato | agent `refuses_non_loopback_addresses`, `loopback_policy` | I |
+| Layout non valido rifiutato (versione, span, sovrapposizioni, limiti) | `layout::tests::validation_rejects_bad_documents` | I |
+| Motore di layout: rettangoli nel viewport, nessuna sovrapposizione, deterministico | `layout_props` (proptest), `resolution_sweep`, fuzz `layout` | I |
+| File di configurazione troppo grandi o non validi ignorati | app desktop `user_files_are_validated` | I |
+| Contrasto WCAG dei temi predefiniti | `theme::tests::builtin_themes_meet_wcag` | I |
 | Client non associato rifiutato | — | P (M3) |
 | Replay di un comando rifiutato | — | P (M3/M4) |
 | Escalation di ruolo (viewer → azione admin) rifiutata | — | P (M3/M4) |
@@ -185,3 +191,4 @@ Stato: **P** = pianificato (milestone), **I** = implementato, **T** = coperto da
 |---|---|---|
 | v0 | 2026-11-29 | Prima stesura (M0): asset, trust boundary, STRIDE per componente, test negativi del codec |
 | v0.1 | 2026-11-30 | M1: trasporto v0 solo loopback (ADR-0008), limiti di sessione e dei contenuti, nuovi test negativi |
+| v0.2 | 2026-11-30 | M2: layout/temi da file (validazione, fuzzing), politica "unmaintained" (ADR-0010), `unsafe` confinato al codice generato da Slint |

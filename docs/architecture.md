@@ -56,22 +56,39 @@ flowchart TB
   subgraph shared["Codice condiviso"]
     core["quasar-core<br/><i>no_std + alloc</i><br/>modelli metriche · schema layout/tema ·<br/>motore di layout · protocollo (codec canonico)"]
     sec["quasar-security<br/>identità Ed25519 · fingerprint ·<br/>pairing · keystore"]
-    ui["ui (M2)<br/>componenti .slint condivisi"]
+    ui["quasar-ui<br/>widget .slint condivisi (MCU-compatibili)<br/>+ glue dati→proprietà"]
   end
   agent["quasar-agent"] --> core & sec
-  desk["app-desktop (M2)"] --> core & sec & ui
-  andr["app-android (M5)"] --> core & sec & ui
+  net["quasar-net<br/>trasporto + client"] --> core
+  agent --> net
+  desk["app-desktop<br/>(bin quasar)"] --> core & net & ui
+  andr["app-android (M5)"] --> core & sec & ui & net
   fw["firmware-esp32 (M6)<br/>workspace separato"] --> core
   fw -. "libreria widget compilata<br/>(no interprete Slint su MCU)" .- ui
   xtask["xtask"] -. "automazione" .- agent
   fuzz["fuzz/"] --> core
 ```
 
-Stato M1:
-- `quasar-core`: modelli delle metriche con limiti, protocollo v0 e codec;
+Stato M2:
+- `quasar-core`: metriche, protocollo v0, **schema di layout + motore a griglia, temi**;
 - `quasar-security`: identità e fingerprint;
-- `quasar-agent`: collector sysinfo, server di sessione solo loopback, client e CLI di debug;
+- `quasar-net`: trasporto e client;
+- `quasar-agent`: collector, server di sessione solo loopback, CLI;
+- `quasar-ui`: libreria di widget Slint, dashboard e finestra desktop;
+- `quasar-desktop` (binario `quasar`): app desktop;
 - inoltre `xtask`, `fuzz/` e lo spike firmware.
+
+### Flusso dei dati nella UI (M2)
+
+```mermaid
+flowchart LR
+  agent["agent"] -- "Metrics (TCP loopback)" --> nt["thread di rete<br/>(tokio, quasar-net)"]
+  nt -- "invoke_from_event_loop" --> ui["thread UI"]
+  cfg[("prefs.ron<br/>themes/*.ron<br/>layouts/*.ron")] -- "valida" --> ui
+  ui -- "apply_snapshot / apply_theme" --> g["globali Slint<br/>Metrics · Theme"]
+  ui -- "resize → layout::compute" --> m["modello widgets<br/>[WidgetItem]"]
+  g & m --> d["Dashboard (.slint)<br/>for w in widgets"]
+```
 
 ### Componenti dell'agent (M1)
 

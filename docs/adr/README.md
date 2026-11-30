@@ -13,3 +13,5 @@ gli ADR accettati non si modificano: si superano con un nuovo ADR.
 | [0006](0006-ci-security-pipeline.md) | Pipeline CI/CD di sicurezza | accettata |
 | [0007](0007-frame-codec.md) | Codec dei frame: postcard canonico con limite di dimensione | accettata (protocollo v0, instabile) |
 | [0008](0008-transport-framing-and-loopback.md) | Trasporto v0: frame con prefisso di lunghezza su TCP, solo loopback fino a M3 | accettata |
+| [0009](0009-layout-and-theme-schema.md) | Formato di layout e tema, motore a griglia | accettata (formati v1 provvisori) |
+| [0010](0010-ui-architecture.md) | Architettura della UI e dell'app desktop | accettata |

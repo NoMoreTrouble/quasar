@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-11-30 · Branch corrente: `m1/core-agent` (M0 integrata in `main`)_
+_Ultimo aggiornamento: 2026-11-30 · Branch: `m2/desktop` (su `m1/core-agent`; `main` = M0, pubblicato su GitHub)_
 
 ## Decisioni del proprietario
 
@@ -11,15 +11,15 @@ _Ultimo aggiornamento: 2026-11-30 · Branch corrente: `m1/core-agent` (M0 integr
 | 2026-11-29 | Display | "Consigliami" → **480×320 SPI ST7796** + profilo **800×480 RGB** |
 | 2026-11-29 | Touch | **Opzionale** (supportato se presente, mai richiesto) |
 | 2026-11-30 | Licenza | **GPL-3.0-only** confermata |
-| 2026-11-30 | Hosting | GitHub, account **NoMoreTrouble** (`repository` aggiornato in `Cargo.toml`) |
+| 2026-11-30 | Hosting | GitHub `NoMoreTrouble/quasar` (pubblico), push fatto; gestione di issue/PR affidata al lead engineer |
 
 ## Milestone
 
 | # | Milestone | Stato |
 |---|---|---|
-| M0 | Fondamenta + spike ESP32 | 🟡 completata in locale, CI da verificare al primo push |
-| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | 🟡 **completata in locale**, CI da verificare al primo push |
-| M2 | App desktop, motore di layout, temi | ⚪ |
+| M0 | Fondamenta + spike ESP32 | ✅ su `main`, CI verde (CI, Security, CodeQL, Scorecard) |
+| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | 🟡 completata, branch pubblicato; PR da aprire (serve `gh`) |
+| M2 | App desktop, motore di layout, temi | 🟡 **completata in locale** |
 | M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | ⚪ |
 | M4 | Docker | ⚪ |
 | M5 | Android | ⚪ |
@@ -73,15 +73,32 @@ cargo run -p quasar-agent -- watch --json --count 3
 cargo run -p quasar-agent -- run --listen 0.0.0.0:7878   # → rifiutato fino a M3
 ```
 
+## M2: dettaglio
+
+| Attività | Stato |
+|---|---|
+| Schema di layout (varianti + breakpoint + griglia) e motore in `quasar-core` ([ADR-0009](docs/adr/0009-layout-and-theme-schema.md)) | ✅ |
+| Test del motore: proptest (layout casuali × viewport fino a 8K), scansione di 384 combinazioni risoluzione × rapporto × scala, fuzz `layout` | ✅ (il proptest ha trovato e fatto correggere un bug) |
+| Temi: token, 3 predefiniti verificati WCAG 2.1 | ✅ |
+| `quasar-ui`: widget Slint MCU-compatibili, dashboard guidata dai dati, finestra desktop con About Slint ([ADR-0010](docs/adr/0010-ui-architecture.md)) | ✅ |
+| App desktop `quasar`: connessione all'agent con riconnessione, selettore del tema, preferenze persistenti, temi e layout utente da RON | ✅ |
+| Test di snapshot UI: 9 profili × 3 temi, PNG in `docs/img/` | ✅ |
+| Documentazione: schema di layout, temi, guida utente, ADR-0009/0010, threat model v0.2 | ✅ |
+
+### Demo riproducibile (M2)
+
+```sh
+cargo run -p quasar-agent -- run &      # agent locale
+cargo run -p quasar-desktop             # app desktop: ridimensiona la finestra per vedere le varianti
+cargo xtask screenshots                 # rendering headless di tutti i profili → docs/img/
+```
+
 ## Prossimi passi
 
-1. **Pubblicare il repository** come `NoMoreTrouble/quasar`, far girare la CI e correggere ciò che
-   fallisce; applicare la branch protection (`CONTRIBUTING.md`). Posso farlo io, se mi autorizzi
-   e installi `gh` (oppure crea il repository vuoto e faccio io il push).
-2. **M2**: crate `ui` (componenti `.slint` condivisi), motore di layout a griglia in `quasar-core`
-   con test parametrici su molte risoluzioni, schema di layout/tema (RON), temi predefiniti, app
-   desktop collegata all'agent locale, persistenza delle preferenze.
-3. Quando la board sarà disponibile: misure dello spike su hardware e chiusura dell'ADR-0005.
+1. Installare `gh` per aprire le PR (M1 → `main`, poi M2) e gestire issue e milestone su GitHub.
+2. **M3, rete**: discovery mDNS, identità persistente nel keyring, pairing (SPAKE2 o confronto
+   delle fingerprint), canale cifrato (ADR Noise vs mTLS), ruoli, vista multi-host. Sono
+   possibili domande per il proprietario (esposizione in LAN: è già prevista dal BRIEF, niente fuori LAN).
 
 ## Domande aperte per il proprietario
 
