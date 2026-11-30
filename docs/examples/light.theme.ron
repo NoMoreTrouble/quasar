@@ -1,0 +1,24 @@
+Theme(
+    version: 1,
+    name: "Light",
+    palette: Palette(
+        background: "#f6f8fa",
+        surface: "#ffffff",
+        border: "#d0d7de",
+        text: "#1f2328",
+        text_muted: "#59636e",
+        accent: "#0969da",
+        accent_alt: "#8250df",
+        good: "#1a7f37",
+        warning: "#9a6700",
+        critical: "#cf222e",
+    ),
+    typography: Typography(
+        base_size_dp: 14,
+        title_pct: 85,
+        value_pct: 200,
+        small_pct: 80,
+    ),
+    radius_dp: 8,
+    spacing_dp: 8,
+)
