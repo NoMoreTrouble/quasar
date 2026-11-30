@@ -68,8 +68,9 @@ pub struct LayoutVariant {
 }
 
 /// Matching conditions; `None` bounds are open. Aspect ratios are
-/// `width / height × 1000` (e.g. 16:9 → 1777).
+/// `width / height × 1000` (e.g. 16:9 → 1777). Omitted fields are open.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Breakpoint {
     /// Inclusive lower bound of the aspect ratio ×1000.
     pub min_aspect_milli: Option<u32>,
@@ -103,14 +104,22 @@ pub struct WidgetSlot {
     pub col: u8,
     /// First row (0-based).
     pub row: u8,
-    /// Columns spanned (≥ 1).
+    /// Columns spanned (≥ 1; default 1).
+    #[serde(default = "one")]
     pub col_span: u8,
-    /// Rows spanned (≥ 1).
+    /// Rows spanned (≥ 1; default 1).
+    #[serde(default = "one")]
     pub row_span: u8,
-    /// Minimum width, dp; below it the widget is hidden.
+    /// Minimum width, dp; below it the widget is hidden (default 0).
+    #[serde(default)]
     pub min_width_dp: u16,
-    /// Minimum height, dp; below it the widget is hidden.
+    /// Minimum height, dp; below it the widget is hidden (default 0).
+    #[serde(default)]
     pub min_height_dp: u16,
+}
+
+const fn one() -> u8 {
+    1
 }
 
 /// The compiled widget library. New kinds are only appended (wire format).

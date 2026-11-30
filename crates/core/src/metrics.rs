@@ -330,6 +330,22 @@ pub fn truncate_label(s: &str) -> String {
     String::from(s.get(..end).unwrap_or_default())
 }
 
+/// Formats a byte count with binary units (`"1.5 GiB"`, `"512 B"`).
+pub fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    #[allow(clippy::cast_precision_loss)] // display only
+    let mut v = bytes as f64;
+    let mut unit = 0;
+    while v >= 1024.0 && unit + 1 < UNITS.len() {
+        v /= 1024.0;
+        unit += 1;
+    }
+    match UNITS.get(unit) {
+        Some(name) if unit > 0 => alloc::format!("{v:.1} {name}"),
+        _ => alloc::format!("{bytes} B"),
+    }
+}
+
 /// Converts a ratio in `[0, 1]` (values outside are clamped, NaN → 0) to permille.
 pub fn ratio_to_permille(ratio: f32) -> u16 {
     if ratio.is_nan() {
@@ -489,6 +505,14 @@ mod tests {
         assert_eq!(t, "é".repeat(32));
         assert_eq!(truncate_label(&label(100)).len(), limits::MAX_LABEL_LEN);
         assert_eq!(truncate_label(""), String::new());
+    }
+
+    #[test]
+    fn bytes_formatting() {
+        assert_eq!(human_bytes(0), "0 B");
+        assert_eq!(human_bytes(1023), "1023 B");
+        assert_eq!(human_bytes(1536), "1.5 KiB");
+        assert_eq!(human_bytes(u64::MAX), "16.0 EiB");
     }
 
     #[test]
