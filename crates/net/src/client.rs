@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use quasar_core::auth::Role;
+use quasar_core::containers::{ActionRequest, ContainerId};
 use quasar_core::metrics::{HostInfo, MetricsSnapshot, truncate_label};
 use quasar_core::protocol::{ErrorCode, Hello, PairFinish, PairStart, Payload, Subscribe};
 use quasar_security::pairing::{ClientPairing, PairingCode, PairingError};
@@ -177,22 +178,89 @@ impl Client {
         Ok(())
     }
 
-    /// Waits for the next snapshot, answering keep-alives.
+    /// Waits for the next snapshot, answering keep-alives and skipping other
+    /// stream messages (containers, logs, action results).
     ///
     /// # Errors
     /// Transport errors, or [`ClientError::Rejected`] if the agent sends an error.
     pub async fn next_metrics(&mut self) -> Result<MetricsSnapshot, ClientError> {
         loop {
+            if let Payload::Metrics(m) = self.next_event().await? {
+                return Ok(*m);
+            }
+        }
+    }
+
+    /// Waits for the next message from the agent, answering keep-alives.
+    ///
+    /// # Errors
+    /// Transport errors, or [`ClientError::Rejected`] if the agent sends an
+    /// error that ends the session.
+    pub async fn next_event(&mut self) -> Result<Payload, ClientError> {
+        loop {
             match self.rd.read_envelope().await?.payload {
-                Payload::Metrics(m) => return Ok(*m),
                 Payload::Pong { .. } => {}
                 Payload::Ping { nonce } => {
                     self.wr.write_payload(Payload::Pong { nonce }).await?;
                 }
-                Payload::Error(code) => return Err(ClientError::Rejected(code)),
-                _ => return Err(ClientError::Unexpected),
+                Payload::Error(
+                    code @ (ErrorCode::NotPaired
+                    | ErrorCode::Timeout
+                    | ErrorCode::InvalidFrame
+                    | ErrorCode::HelloRequired),
+                ) => return Err(ClientError::Rejected(code)),
+                other => return Ok(other),
             }
         }
+    }
+
+    /// Starts (or retunes) the container list stream.
+    ///
+    /// # Errors
+    /// Transport errors.
+    pub async fn watch_containers(&mut self, interval: Duration) -> Result<(), ClientError> {
+        let interval_ms = u32::try_from(interval.as_millis()).unwrap_or(u32::MAX);
+        Ok(self
+            .wr
+            .write_payload(Payload::WatchContainers { interval_ms })
+            .await?)
+    }
+
+    /// Sends a container action request (the reply arrives via [`Client::next_event`]).
+    ///
+    /// # Errors
+    /// Transport errors.
+    pub async fn container_action(&mut self, req: ActionRequest) -> Result<(), ClientError> {
+        Ok(self.wr.write_payload(Payload::ContainerAction(req)).await?)
+    }
+
+    /// Follows the logs of a container.
+    ///
+    /// # Errors
+    /// Transport errors.
+    pub async fn follow_logs(
+        &mut self,
+        container: ContainerId,
+        tail: u16,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .wr
+            .write_payload(Payload::FollowLogs { container, tail })
+            .await?)
+    }
+
+    /// Stops following logs.
+    ///
+    /// # Errors
+    /// Transport errors.
+    pub async fn stop_logs(&mut self) -> Result<(), ClientError> {
+        Ok(self.wr.write_payload(Payload::StopLogs).await?)
+    }
+
+    /// Splits the session into independent receiving and sending halves, so
+    /// a UI can send actions while another task waits for events.
+    pub fn into_split(self) -> (ClientReader, ClientWriter) {
+        (ClientReader { rd: self.rd }, ClientWriter { wr: self.wr })
     }
 
     /// Sends a raw payload (tests and tools).
@@ -209,5 +277,37 @@ impl Client {
     /// Transport errors or timeout.
     pub async fn recv(&mut self) -> Result<Payload, ClientError> {
         next(&mut self.rd).await
+    }
+}
+
+/// Receiving half of a [`Client`].
+pub struct ClientReader {
+    rd: SecureReader,
+}
+
+impl ClientReader {
+    /// Waits for the next message from the agent. Unlike
+    /// [`Client::next_event`] it cannot answer pings: they are returned.
+    /// Not cancel-safe: run it in its own task.
+    ///
+    /// # Errors
+    /// Transport errors.
+    pub async fn next(&mut self) -> Result<Payload, ClientError> {
+        Ok(self.rd.read_envelope().await?.payload)
+    }
+}
+
+/// Sending half of a [`Client`].
+pub struct ClientWriter {
+    wr: SecureWriter,
+}
+
+impl ClientWriter {
+    /// Sends one payload.
+    ///
+    /// # Errors
+    /// Transport errors.
+    pub async fn send(&mut self, payload: Payload) -> Result<(), ClientError> {
+        Ok(self.wr.write_payload(payload).await?)
     }
 }

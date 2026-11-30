@@ -30,7 +30,11 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
+use crate::audit::{AuditEvent, AuditLog};
 use crate::collector::MetricsSource;
+use crate::container_session::{ContainerCtx, ContainerSession, Requester};
+use crate::docker::{ContainerEngine, ContainerMonitor};
+use quasar_core::containers::{ActionRequest, ContainerId, ContainerList};
 
 /// Default TCP port.
 pub const DEFAULT_PORT: u16 = 7878;
@@ -50,6 +54,8 @@ pub struct ServerConfig {
     pub max_violations: u32,
     /// Accept connections from non-LAN addresses (tests only; never in production).
     pub allow_non_lan: bool,
+    /// How often the container list is refreshed.
+    pub container_poll: Duration,
 }
 
 impl Default for ServerConfig {
@@ -61,6 +67,7 @@ impl Default for ServerConfig {
             idle_timeout: Duration::from_secs(120),
             max_violations: 8,
             allow_non_lan: false,
+            container_poll: Duration::from_secs(2),
         }
     }
 }
@@ -100,6 +107,7 @@ struct Shared {
     pairing_failures: Mutex<u32>,
     host: HostInfo,
     config: ServerConfig,
+    containers: ContainerCtx,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -131,6 +139,15 @@ impl Shared {
         cache.store.get(key).map(|p| p.role)
     }
 
+    /// Name the device gave when pairing.
+    fn peer_name(&self, key: &PublicKey) -> String {
+        lock(&self.peers)
+            .store
+            .get(key)
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+    }
+
     fn add_peer(&self, key: PublicKey, name: &str, role: Role) -> Result<(), ServerError> {
         let mut cache = lock(&self.peers);
         // Start from the file, so concurrent CLI edits are not lost.
@@ -156,6 +173,7 @@ pub async fn serve<S, F>(
     identity: DeviceIdentity,
     paths: StatePaths,
     make_source: F,
+    engine: Option<Arc<dyn ContainerEngine>>,
     config: ServerConfig,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), ServerError>
@@ -199,6 +217,9 @@ where
     let mtime = std::fs::metadata(paths.peers())
         .and_then(|m| m.modified())
         .ok();
+    let containers_rx =
+        ContainerMonitor::spawn(engine.clone(), config.container_poll, stop_rx.clone());
+    let audit = AuditLog::new(paths.root().join("audit.log"));
     let shared = Arc::new(Shared {
         peers: Mutex::new(PeersCache { store, mtime }),
         identity,
@@ -206,6 +227,7 @@ where
         pairing_failures: Mutex::new(0),
         host,
         config,
+        containers: ContainerCtx { engine, audit },
     });
     let permits = Arc::new(Semaphore::new(shared.config.max_connections));
     tracing::info!(
@@ -238,6 +260,7 @@ where
                 let session = Session {
                     shared: Arc::clone(&shared),
                     metrics: metrics_rx.clone(),
+                    containers: containers_rx.clone(),
                     stop: stop_rx.clone(),
                     peer,
                 };
@@ -262,6 +285,7 @@ fn effective_interval(req: Subscribe, sample_interval: Duration) -> Duration {
 struct Session {
     shared: Arc<Shared>,
     metrics: watch::Receiver<Snapshot>,
+    containers: watch::Receiver<Option<Arc<ContainerList>>>,
     stop: watch::Receiver<bool>,
     peer: SocketAddr,
 }
@@ -269,6 +293,8 @@ struct Session {
 /// What to do after handling one inbound message.
 enum Step {
     Continue(Option<Payload>),
+    Action(ActionRequest),
+    FollowLogs(ContainerId, u16),
     Close,
 }
 
@@ -367,13 +393,16 @@ impl Session {
                 .await;
             return None;
         }
-        tracing::info!(
-            %peer,
-            name = %start.client_name,
-            fingerprint = %info.remote_key.fingerprint(),
-            role = window.role.as_str(),
-            "device paired"
-        );
+        let fp = info.remote_key.fingerprint().to_string();
+        self.shared.containers.audit.record(&AuditEvent {
+            ts: quasar_security::store::now_unix(),
+            device: &fp,
+            name: &start.client_name,
+            role: window.role.as_str(),
+            event: "device.paired",
+            target: None,
+            outcome: "ok",
+        });
         wr.write_payload(Payload::Paired { role: window.role })
             .await
             .ok()
@@ -423,6 +452,62 @@ impl Session {
         wr.write_payload(welcome).await.is_ok()
     }
 
+    /// Handles one inbound frame; returns `false` when the session must end.
+    async fn handle_inbound(
+        &mut self,
+        msg: Option<Result<quasar_core::protocol::Envelope, TransportError>>,
+        state: &mut SessionState,
+        csess: &mut ContainerSession,
+        cfg: &ServerConfig,
+        who: &Who<'_>,
+        wr: &mut SecureWriter,
+    ) -> bool {
+        let peer = self.peer;
+        let step = match msg {
+            None | Some(Err(TransportError::Closed | TransportError::Io(_))) => Step::Close,
+            Some(Err(e)) => {
+                tracing::info!(%peer, error = %e, "invalid or tampered frame");
+                let _ = wr
+                    .write_payload(Payload::Error(ErrorCode::InvalidFrame))
+                    .await;
+                Step::Close
+            }
+            Some(Ok(env)) => state.on_message(
+                &env.payload,
+                &mut self.metrics,
+                &mut self.containers,
+                csess,
+                cfg,
+                peer,
+            ),
+        };
+        let requester = Requester {
+            device: who.device,
+            name: who.name,
+            role: state.role,
+        };
+        let reply = match step {
+            Step::Close => return false,
+            Step::Continue(reply) => reply,
+            Step::Action(req) => Some(
+                csess
+                    .action(req, &requester, &self.shared.containers, &self.containers)
+                    .await,
+            ),
+            Step::FollowLogs(id, tail) => csess.follow_logs(
+                id,
+                tail,
+                &requester,
+                &self.shared.containers,
+                &self.containers,
+            ),
+        };
+        match reply {
+            Some(p) => wr.write_payload(p).await.is_ok(),
+            None => true,
+        }
+    }
+
     async fn paired_session(
         mut self,
         mut rd: SecureReader,
@@ -455,34 +540,26 @@ impl Session {
             last_sent: None,
             violations: 0,
         };
+        let (log_tx, mut log_rx) = mpsc::channel::<Payload>(4);
+        let mut csess = ContainerSession::new(log_tx);
+        let device = key.fingerprint().to_string();
+        let name = self.shared.peer_name(&key);
         let mut idle_deadline = Instant::now() + cfg.idle_timeout;
+        let mut containers_open = true;
         loop {
+            let idle = state.subscription.is_none() && !csess.watching();
             tokio::select! {
                 _ = self.stop.changed() => break,
-                () = sleep_until(idle_deadline), if state.subscription.is_none() => {
+                () = sleep_until(idle_deadline), if idle => {
                     let _ = wr.write_payload(Payload::Error(ErrorCode::Timeout)).await;
                     tracing::info!(%peer, "idle session closed");
                     break;
                 }
                 msg = in_rx.recv() => {
                     idle_deadline = Instant::now() + cfg.idle_timeout;
-                    let step = match msg {
-                        None | Some(Err(TransportError::Closed | TransportError::Io(_))) => Step::Close,
-                        Some(Err(e)) => {
-                            tracing::info!(%peer, error = %e, "invalid or tampered frame");
-                            let _ = wr.write_payload(Payload::Error(ErrorCode::InvalidFrame)).await;
-                            Step::Close
-                        }
-                        Some(Ok(env)) => state.on_message(&env.payload, &mut self.metrics, &cfg, peer),
-                    };
-                    match step {
-                        Step::Close => break,
-                        Step::Continue(Some(reply)) => {
-                            if wr.write_payload(reply).await.is_err() {
-                                break;
-                            }
-                        }
-                        Step::Continue(None) => {}
+                    let who = Who { device: &device, name: &name };
+                    if !self.handle_inbound(msg, &mut state, &mut csess, &cfg, &who, &mut wr).await {
+                        break;
                     }
                 }
                 changed = self.metrics.changed() => {
@@ -502,11 +579,33 @@ impl Session {
                         break;
                     }
                 }
+                changed = self.containers.changed(), if containers_open => {
+                    if changed.is_err() {
+                        containers_open = false; // monitor gone: no more updates
+                        continue;
+                    }
+                    if let Some(list) = csess.due(&mut self.containers, cfg.container_poll)
+                        && wr.write_payload(list).await.is_err()
+                    {
+                        break;
+                    }
+                }
+                Some(batch) = log_rx.recv() => {
+                    if wr.write_payload(batch).await.is_err() {
+                        break;
+                    }
+                }
             }
         }
         reader.abort();
         tracing::info!(%peer, "session ended");
     }
+}
+
+/// Identity of the device behind a session (for the audit log).
+struct Who<'a> {
+    device: &'a str,
+    name: &'a str,
 }
 
 struct SessionState {
@@ -521,10 +620,34 @@ impl SessionState {
         &mut self,
         payload: &Payload,
         metrics: &mut watch::Receiver<Snapshot>,
+        containers: &mut watch::Receiver<Option<Arc<ContainerList>>>,
+        csess: &mut ContainerSession,
         cfg: &ServerConfig,
         peer: SocketAddr,
     ) -> Step {
         match payload {
+            Payload::WatchContainers { interval_ms } => {
+                if !authorize(self.role, Action::ReadMetrics) {
+                    return Step::Continue(Some(Payload::Error(ErrorCode::Forbidden)));
+                }
+                let iv = effective_interval(
+                    Subscribe {
+                        interval_ms: *interval_ms,
+                    },
+                    cfg.container_poll,
+                );
+                Step::Continue(csess.start_watch(iv, containers))
+            }
+            Payload::UnwatchContainers => {
+                csess.stop_watch();
+                Step::Continue(None)
+            }
+            Payload::ContainerAction(req) => Step::Action(*req),
+            Payload::FollowLogs { container, tail } => Step::FollowLogs(*container, *tail),
+            Payload::StopLogs => {
+                csess.stop_logs();
+                Step::Continue(None)
+            }
             Payload::Ping { nonce } => Step::Continue(Some(Payload::Pong { nonce: *nonce })),
             Payload::Subscribe(req) => {
                 if !authorize(self.role, Action::ReadMetrics) {
