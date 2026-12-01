@@ -63,6 +63,8 @@ pub struct Platform {
     pub identity: DeviceIdentity,
     /// The name this device announces to agents during pairing.
     pub device_name: String,
+    /// Touch-first device: taller bar, dialogs at the top (keyboard).
+    pub touch: bool,
 }
 
 /// Builds the main window, starts the network thread and runs the event loop
@@ -75,6 +77,7 @@ pub fn run(platform: Platform) -> anyhow::Result<()> {
         config,
         identity,
         device_name,
+        touch,
     } = platform;
     tracing::info!(fingerprint = %identity.fingerprint(), "device identity");
     let prefs = Rc::new(RefCell::new(config.load_prefs()));
@@ -83,6 +86,7 @@ pub fn run(platform: Platform) -> anyhow::Result<()> {
 
     let ui = MainWindow::new()?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_touch(touch);
     setup_themes(&ui, &themes, &prefs, &config);
     refresh_hosts(&ui, &prefs.borrow());
 
@@ -133,8 +137,12 @@ pub fn run(platform: Platform) -> anyhow::Result<()> {
     }
 
     ui.show()?;
-    let size = ui.window().size().to_logical(ui.window().scale_factor());
-    relayout(&ui, &layout, size.width, size.height - 36.0);
+    relayout(
+        &ui,
+        &layout,
+        ui.get_content_width(),
+        ui.get_content_height(),
+    );
     if prefs.borrow().hosts.is_empty() {
         ui.invoke_open_pairing();
     }

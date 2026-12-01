@@ -8,6 +8,7 @@ members = [
   "crates/ui",
   "crates/app",
   "crates/app-desktop",
+  "crates/app-android",
   "xtask",
 ]
 # The ESP32 firmware targets Xtensa with its own toolchain: it lives in a

@@ -34,6 +34,7 @@ fn run() -> anyhow::Result<()> {
         config,
         identity,
         device_name: device_name(),
+        touch: false,
     })
 }
 
