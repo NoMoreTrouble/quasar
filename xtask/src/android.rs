@@ -134,6 +134,7 @@ impl Tools {
         );
         let build_tools_dir = newest_dir(&sdk.join("build-tools"))
             .context("no SDK build-tools: sdkmanager \"build-tools;36.0.0\"")?;
+        check_ndk_version(&ndk)?;
         let ndk_bin = ndk.join("toolchains/llvm/prebuilt/linux-x86_64/bin");
         ensure!(
             ndk_bin.is_dir(),
@@ -158,6 +159,32 @@ impl Tools {
     fn bt(&self, tool: &str) -> PathBuf {
         self.build_tools_dir.join(tool)
     }
+}
+
+/// Oldest NDK whose libc++ matches the prebuilt Skia binaries used by Slint's
+/// Android renderer: with r28/r29 the app links but crashes at load time
+/// (`cannot locate symbol _ZNSt6__ndk113__hash_memoryEPKvm`).
+const MIN_NDK_MAJOR: u32 = 30;
+
+fn check_ndk_version(ndk: &Path) -> Result<()> {
+    let props = std::fs::read_to_string(ndk.join("source.properties"))
+        .with_context(|| format!("{} is not an NDK", ndk.display()))?;
+    let major = props
+        .lines()
+        .find_map(|l| l.strip_prefix("Pkg.Revision"))
+        .and_then(|v| {
+            v.trim_start_matches([' ', '='])
+                .split('.')
+                .next()?
+                .parse::<u32>()
+                .ok()
+        })
+        .context("cannot read the NDK version")?;
+    ensure!(
+        major >= MIN_NDK_MAJOR,
+        "NDK r{major} is too old: install r{MIN_NDK_MAJOR} (see docs/guides/android.md)"
+    );
+    Ok(())
 }
 
 fn env_path(var: &str) -> Option<PathBuf> {

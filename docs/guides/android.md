@@ -9,7 +9,7 @@ sudo pacman -S jdk21-openjdk android-tools
 paru -S android-sdk-cmdline-tools-latest
 export ANDROID_HOME=$HOME/Android/Sdk
 /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$ANDROID_HOME \
-  "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+  "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370"
 rustup target add aarch64-linux-android
 ```
 
@@ -17,9 +17,13 @@ Nel profilo della shell:
 
 ```sh
 export ANDROID_HOME=$HOME/Android/Sdk
-export ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.2.13676358
+export ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/30.0.16248370
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
 ```
+
+Serve l'NDK **r30 o successivo**: le librerie Skia precompilate usate da Slint richiedono la sua
+libc++, e con r28/r29 l'app si installa ma va in crash all'avvio (`cannot locate symbol
+_ZNSt6__ndk113__hash_memoryEPKvm`). `cargo xtask android` rifiuta gli NDK più vecchi.
 
 Su altre distribuzioni vale lo stesso schema: scarica i command-line tools da developer.android.com
 e usa `sdkmanager`.
@@ -42,10 +46,26 @@ telefono, non per distribuire l'app.
 
 ## Uso
 
-1. Sul PC: `quasar-agent run`, poi `quasar-agent pair --role operator`.
+1. Sul PC, dalla cartella del repository (finché non c'è un pacchetto, M8, l'agent non è nel
+   `PATH`), avvia l'agent in un terminale:
+
+   ```sh
+   cargo run --release -p quasar-agent -- run
+   ```
+
+   e in un secondo terminale apri la finestra di pairing:
+
+   ```sh
+   cargo run --release -p quasar-agent -- pair --role operator
+   ```
+
+   In alternativa `cargo install --path crates/agent --locked` lo installa in `~/.cargo/bin`, e da
+   lì basta `quasar-agent run`. Se hai un firewall attivo, apri `7878/tcp` (sessioni) e
+   `5353/udp` (mDNS).
 2. Nell'app: **+ Agent** (in verticale si trova nel menu **⋯**), scegli l'agent trovato in LAN o
    scrivi `IP:7878`, poi inserisci il codice.
-3. Telefono e PC devono essere sulla stessa rete. L'agent accetta solo indirizzi privati.
+3. Telefono e PC devono essere sulla stessa rete Wi-Fi/LAN, con il telefono non in modalità aereo.
+   L'agent accetta solo indirizzi privati. L'IP del PC si vede con `ip -4 addr`.
 
 ## Limiti noti
 

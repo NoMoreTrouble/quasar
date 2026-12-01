@@ -62,6 +62,8 @@ compatto sotto i 760 px.
 - Il backend Android di Slint usa il renderer **Skia**: `skia-bindings`, durante la build, scarica
   binari precompilati da GitHub (rust-skia). È una dipendenza della supply chain da tenere
   d'occhio; l'alternativa è compilare Skia da sorgente, che è molto più lenta.
+- Serve l'NDK **r30+**: i binari Skia precompilati usano `std::__hash_memory` della libc++ di r30;
+  con r28/r29 il link riesce ma `dlopen` fallisce all'avvio. `cargo xtask android` lo verifica.
 - La build Android richiede un JDK: 17 o 21, perché il `d8` delle build-tools più vecchie non
   gestisce le classi di JDK più recenti.
 - `unsafe` è confinato a due punti documentati: l'export di `android_main` e i puntatori JNI
