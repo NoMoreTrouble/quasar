@@ -4458,6 +4458,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "quasar-app"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "directories",
+ "jiff",
+ "quasar-core",
+ "quasar-net",
+ "quasar-security",
+ "quasar-ui",
+ "ron",
+ "serde",
+ "slint",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "quasar-core"
 version = "0.0.1"
 dependencies = [
@@ -4472,18 +4491,9 @@ name = "quasar-desktop"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "directories",
- "jiff",
  "keyring",
- "quasar-core",
- "quasar-net",
+ "quasar-app",
  "quasar-security",
- "quasar-ui",
- "ron",
- "serde",
- "slint",
- "tempfile",
- "tokio",
  "tracing",
  "tracing-subscriber",
  "zeroize",

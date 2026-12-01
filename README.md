@@ -33,7 +33,8 @@ conferma per le azioni distruttive e audit log. Prossimo: Android (M5). Vedi [`P
 | `crates/core` | `no_std + alloc`: metriche, protocollo v0 (codec canonico), schema di layout + motore a griglia, temi |
 | `crates/net` | Trasporto a frame e client di sessione |
 | `crates/ui` | Libreria di widget Slint (MCU-compatibile), dashboard, finestra desktop |
-| `crates/app-desktop` | App desktop `quasar` |
+| `crates/app` | Logica client condivisa da desktop e Android: rete, pairing, preferenze, glue UI |
+| `crates/app-desktop` | App desktop `quasar` (keyring di sistema) |
 | `crates/security` | Identità Ed25519, fingerprint, poi pairing e keystore |
 | `crates/agent` | Daemon per PC: collector sysinfo, server di sessione, CLI di debug |
 | `firmware-esp32/` | Spike ESP32-S3 (Slint + rete + Noise) e, da M6, il firmware |

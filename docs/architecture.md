@@ -61,8 +61,9 @@ flowchart TB
   agent["quasar-agent"] --> core & sec
   net["quasar-net<br/>trasporto + client"] --> core
   agent --> net
-  desk["app-desktop<br/>(bin quasar)"] --> core & net & ui
-  andr["app-android (M5)"] --> core & sec & ui & net
+  app["quasar-app<br/>logica client condivisa"] --> core & net & ui & sec
+  desk["app-desktop<br/>(bin quasar)"] --> app
+  andr["app-android<br/>(cdylib, NativeActivity)"] --> app
   fw["firmware-esp32 (M6)<br/>workspace separato"] --> core
   fw -. "libreria widget compilata<br/>(no interprete Slint su MCU)" .- ui
   xtask["xtask"] -. "automazione" .- agent
