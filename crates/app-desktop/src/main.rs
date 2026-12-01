@@ -1,50 +1,57 @@
 //! `quasar`: desktop dashboard for the agents on the LAN.
 //!
-//! The Slint event loop owns the UI thread. A background thread runs a tokio
-//! runtime that keeps an encrypted session with the selected agent
-//! (reconnecting with backoff), pairs with new agents and browses the LAN;
-//! it talks to the UI through `invoke_from_event_loop` (events) and an mpsc
-//! channel (commands).
+//! The Slint event loop owns the UI thread; [`net`] runs the network thread
+//! (encrypted sessions, pairing, discovery). They talk through events
+//! (`invoke_from_event_loop`) and commands (mpsc).
 #![forbid(unsafe_code)]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
 mod identity;
+mod net;
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use quasar_core::auth::Role;
+use quasar_core::containers::{ContainerId, ContainerInfo, ContainerOp, ContainerState};
 use quasar_core::layout::LayoutDoc;
-use quasar_core::metrics::{HostInfo, MetricsSnapshot};
-use quasar_net::client::{Client, ClientError};
-use quasar_net::discovery::{self, DiscoveredAgent};
 use quasar_security::pairing::PairingCode;
-use quasar_security::{DeviceIdentity, PublicKey};
 use quasar_ui::{
-    DiscoveredRow, History, MainWindow, Metrics, apply_host, apply_snapshot, apply_theme,
-    layout_items, widgets_model,
+    ContainerRow, DiscoveredRow, History, LogRow, MainWindow, Metrics, apply_containers,
+    apply_host, apply_snapshot, apply_theme, container_summary, layout_items, widgets_model,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::{ConfigDir, KnownHost, Prefs};
+use crate::config::{ConfigDir, Prefs};
+use crate::net::{Command, Event};
 
-thread_local! {
-    /// Sparkline history; lives on the UI thread only.
-    static HISTORY: RefCell<History> = RefCell::new(History::default());
+/// Log lines kept in the log pane.
+const MAX_LOG_ROWS: usize = 500;
+
+/// UI-thread state.
+struct UiState {
+    history: History,
+    containers: Vec<ContainerInfo>,
+    logs: VecDeque<LogRow>,
+    prefs: Rc<RefCell<Prefs>>,
+    config: ConfigDir,
+    cmd: mpsc::UnboundedSender<Command>,
 }
 
-/// Name this device gives itself when pairing.
-fn device_name() -> String {
-    std::env::var("HOSTNAME")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .map_or_else(|| "quasar-desktop".to_owned(), |h| format!("{h} (desktop)"))
+thread_local! {
+    static STATE: RefCell<Option<UiState>> = const { RefCell::new(None) };
+}
+
+fn with_state<R>(f: impl FnOnce(&mut UiState) -> R) -> Option<R> {
+    STATE.with_borrow_mut(|s| s.as_mut().map(f))
 }
 
 fn main() -> ExitCode {
@@ -61,23 +68,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Commands from the UI thread to the network thread.
-enum Command {
-    Connect(KnownHost),
-    Pair { addr: SocketAddr, code: PairingCode },
-    Discover,
-}
-
-/// Events from the network thread to the UI thread.
-enum Event {
-    Connected(Box<HostInfo>),
-    Snapshot(Box<MetricsSnapshot>),
-    Disconnected(String),
-    Discovered(Vec<DiscoveredAgent>),
-    Paired(KnownHost),
-    PairFailed(String),
-}
-
 fn run() -> anyhow::Result<()> {
     let config = ConfigDir::platform().ok_or_else(|| anyhow::anyhow!("no home directory"))?;
     let (identity, origin) = identity::load(config.root())?;
@@ -92,11 +82,71 @@ fn run() -> anyhow::Result<()> {
     refresh_hosts(&ui, &prefs.borrow());
 
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<Command>();
-    spawn_network(ui.as_weak(), Arc::new(identity), cmd_rx)?;
+    STATE.with_borrow_mut(|s| {
+        *s = Some(UiState {
+            history: History::default(),
+            containers: Vec::new(),
+            logs: VecDeque::new(),
+            prefs: Rc::clone(&prefs),
+            config: config.clone(),
+            cmd: cmd_tx.clone(),
+        });
+    });
+    let weak = ui.as_weak();
+    let deliver: net::Deliver = Arc::new(move |event| {
+        let weak = weak.clone();
+        slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                handle_event(&ui, event);
+            }
+        })
+        .is_ok()
+    });
+    net::spawn(deliver, Arc::new(identity), cmd_rx)?;
 
+    wire_callbacks(&ui, &layout, &prefs, &config, &cmd_tx);
+
+    // Wall clock.
+    let clock = Timer::default();
     {
         let weak = ui.as_weak();
-        let layout = Rc::clone(&layout);
+        let tick = move || {
+            if let Some(ui) = weak.upgrade() {
+                let now = jiff::ZonedDateTime::now().strftime("%H:%M:%S").to_string();
+                ui.global::<Metrics<'_>>().set_clock(now.into());
+            }
+        };
+        tick();
+        clock.start(TimerMode::Repeated, Duration::from_secs(1), tick);
+    }
+
+    if let Some(host) = prefs.borrow().active_host().cloned() {
+        let _ = cmd_tx.send(Command::Connect(host));
+    } else {
+        ui.global::<Metrics<'_>>()
+            .set_status("no agent paired: click “+ Agent”".into());
+    }
+
+    ui.show()?;
+    let size = ui.window().size().to_logical(ui.window().scale_factor());
+    relayout(&ui, &layout, size.width, size.height - 36.0);
+    if prefs.borrow().hosts.is_empty() {
+        ui.invoke_open_pairing();
+    }
+    ui.run()?;
+    Ok(())
+}
+
+fn wire_callbacks(
+    ui: &MainWindow,
+    layout: &Rc<LayoutDoc>,
+    prefs: &Rc<RefCell<Prefs>>,
+    config: &ConfigDir,
+    cmd_tx: &mpsc::UnboundedSender<Command>,
+) {
+    {
+        let weak = ui.as_weak();
+        let layout = Rc::clone(layout);
         ui.on_relayout(move |w, h| {
             if let Some(ui) = weak.upgrade() {
                 relayout(&ui, &layout, w, h);
@@ -104,7 +154,7 @@ fn run() -> anyhow::Result<()> {
         });
     }
     {
-        let prefs = Rc::clone(&prefs);
+        let prefs = Rc::clone(prefs);
         let config = config.clone();
         let tx = cmd_tx.clone();
         ui.on_host_selected(move |i| {
@@ -129,9 +179,7 @@ fn run() -> anyhow::Result<()> {
         let tx = cmd_tx.clone();
         ui.on_pair_requested(move |addr, code| {
             let Some(ui) = weak.upgrade() else { return };
-            let addr = parse_addr(addr.as_str());
-            let code = PairingCode::parse(code.as_str());
-            match (addr, code) {
+            match (parse_addr(addr.as_str()), PairingCode::parse(code.as_str())) {
                 (Some(addr), Some(code)) => {
                     ui.set_pairing_busy(true);
                     ui.set_pair_status("Pairing…".into());
@@ -142,63 +190,70 @@ fn run() -> anyhow::Result<()> {
             }
         });
     }
-
-    // Wall clock.
-    let clock = Timer::default();
     {
+        let tx = cmd_tx.clone();
         let weak = ui.as_weak();
-        let tick = move || {
+        ui.on_container_action(move |id, op| {
+            let (Some(container), Some(op)) =
+                (ContainerId::parse(id.as_str()), parse_op(op.as_str()))
+            else {
+                return;
+            };
             if let Some(ui) = weak.upgrade() {
-                let now = jiff::ZonedDateTime::now().strftime("%H:%M:%S").to_string();
-                ui.global::<Metrics<'_>>().set_clock(now.into());
+                ui.set_action_status(format!("{}…", op.as_str()).into());
             }
-        };
-        tick();
-        clock.start(TimerMode::Repeated, Duration::from_secs(1), tick);
-    }
-
-    // Events from the network thread.
-    EVENTS.with(|e| {
-        *e.borrow_mut() = Some(EventCtx {
-            prefs: Rc::clone(&prefs),
-            config: config.clone(),
-            cmd: cmd_tx.clone(),
+            let _ = tx.send(Command::Action { container, op });
         });
-    });
-
-    if let Some(host) = prefs.borrow().active_host().cloned() {
-        let _ = cmd_tx.send(Command::Connect(host));
-    } else {
-        ui.global::<Metrics<'_>>()
-            .set_status("no agent paired: click “+ Agent”".into());
     }
-
-    ui.show()?;
-    let size = ui.window().size().to_logical(ui.window().scale_factor());
-    relayout(&ui, &layout, size.width, size.height - 36.0);
-    if prefs.borrow().hosts.is_empty() {
-        ui.invoke_open_pairing();
+    {
+        let tx = cmd_tx.clone();
+        ui.on_confirm_answer(move |yes| {
+            let _ = tx.send(Command::Confirm(yes));
+        });
     }
-    ui.run()?;
-    Ok(())
+    {
+        let tx = cmd_tx.clone();
+        let weak = ui.as_weak();
+        ui.on_logs_open(move |id, name| {
+            let Some(container) = ContainerId::parse(id.as_str()) else {
+                return;
+            };
+            with_state(|s| s.logs.clear());
+            if let Some(ui) = weak.upgrade() {
+                ui.set_log_rows(ModelRc::from(Rc::new(VecModel::<LogRow>::default())));
+                ui.set_logs_title(name);
+            }
+            let _ = tx.send(Command::FollowLogs(container));
+        });
+    }
+    {
+        let tx = cmd_tx.clone();
+        let weak = ui.as_weak();
+        ui.on_logs_close(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_logs_title(SharedString::new());
+            }
+            let _ = tx.send(Command::StopLogs);
+        });
+    }
 }
 
-/// UI-thread context used when handling network events.
-struct EventCtx {
-    prefs: Rc<RefCell<Prefs>>,
-    config: ConfigDir,
-    cmd: mpsc::UnboundedSender<Command>,
-}
-
-thread_local! {
-    static EVENTS: RefCell<Option<EventCtx>> = const { RefCell::new(None) };
+fn parse_op(s: &str) -> Option<ContainerOp> {
+    Some(match s {
+        "start" => ContainerOp::Start,
+        "stop" => ContainerOp::Stop,
+        "restart" => ContainerOp::Restart,
+        "pause" => ContainerOp::Pause,
+        "unpause" => ContainerOp::Unpause,
+        "kill" => ContainerOp::Kill,
+        "remove" => ContainerOp::Remove,
+        _ => return None,
+    })
 }
 
 fn parse_addr(s: &str) -> Option<SocketAddr> {
     let s = s.trim();
-    s.parse()
-        .ok()
-        .or_else(|| format!("{s}:{}", 7878).parse().ok())
+    s.parse().ok().or_else(|| format!("{s}:7878").parse().ok())
 }
 
 fn save(config: &ConfigDir, prefs: &Prefs) {
@@ -256,30 +311,53 @@ fn relayout(ui: &MainWindow, layout: &LayoutDoc, width: f32, height: f32) {
     ui.set_widgets(widgets_model(items));
 }
 
-fn deliver(weak: &slint::Weak<MainWindow>, event: Event) -> bool {
-    let weak = weak.clone();
-    slint::invoke_from_event_loop(move || {
-        if let Some(ui) = weak.upgrade() {
-            handle_event(&ui, event);
-        }
-    })
-    .is_ok()
+fn role_index(role: Role) -> i32 {
+    match role {
+        Role::Viewer => 0,
+        Role::Operator => 1,
+        Role::Admin => 2,
+    }
+}
+
+fn container_rows(list: &[ContainerInfo]) -> Vec<ContainerRow> {
+    list.iter()
+        .map(|c| ContainerRow {
+            id: c.id.to_string().into(),
+            name: c.name.as_str().into(),
+            image: c.image.as_str().into(),
+            summary: container_summary(c).into(),
+            running: c.state == ContainerState::Running,
+            paused: c.state == ContainerState::Paused,
+        })
+        .collect()
 }
 
 fn handle_event(ui: &MainWindow, event: Event) {
     let metrics = ui.global::<Metrics<'_>>();
     match event {
-        Event::Connected(host) => {
-            HISTORY.with_borrow_mut(History::clear);
-            apply_host(ui, &host);
-            metrics.set_connected(true);
-            metrics.set_status("connected".into());
-        }
-        Event::Snapshot(s) => {
-            HISTORY.with_borrow_mut(|h| {
-                h.record(&s);
-                apply_snapshot(ui, &s, h);
+        Event::Connected(host, role) => {
+            with_state(|s| {
+                s.history.clear();
+                s.containers.clear();
             });
+            apply_host(ui, &host);
+            ui.set_role(role_index(role));
+            metrics.set_connected(true);
+            metrics.set_status(format!("connected as {}", role.as_str()).into());
+        }
+        Event::Snapshot(snap) => {
+            with_state(|s| {
+                s.history.record(&snap);
+                apply_snapshot(ui, &snap, &s.history);
+            });
+        }
+        Event::Containers(list) => {
+            apply_containers(ui, &list);
+            ui.set_docker_available(list.available);
+            ui.set_container_rows(ModelRc::from(Rc::new(VecModel::from(container_rows(
+                &list.containers,
+            )))));
+            with_state(|s| s.containers = list.containers);
         }
         Event::Disconnected(why) => {
             metrics.set_connected(false);
@@ -301,183 +379,49 @@ fn handle_event(ui: &MainWindow, event: Event) {
         Event::Paired(host) => {
             ui.set_pairing_busy(false);
             ui.set_pair_status(format!("Paired with {}.", host.name).into());
-            EVENTS.with_borrow(|ctx| {
-                if let Some(ctx) = ctx {
-                    ctx.prefs.borrow_mut().remember(host.clone());
-                    save(&ctx.config, &ctx.prefs.borrow());
-                    refresh_hosts(ui, &ctx.prefs.borrow());
-                    let _ = ctx.cmd.send(Command::Connect(host));
-                }
+            with_state(|s| {
+                s.prefs.borrow_mut().remember(host.clone());
+                save(&s.config, &s.prefs.borrow());
+                refresh_hosts(ui, &s.prefs.borrow());
+                let _ = s.cmd.send(Command::Connect(host));
             });
         }
         Event::PairFailed(why) => {
             ui.set_pairing_busy(false);
             ui.set_pair_status(why.into());
         }
-    }
-}
-
-fn spawn_network(
-    weak: slint::Weak<MainWindow>,
-    identity: Arc<DeviceIdentity>,
-    cmd_rx: mpsc::UnboundedReceiver<Command>,
-) -> std::io::Result<()> {
-    std::thread::Builder::new()
-        .name("quasar-net".into())
-        .spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => {
-                    tracing::error!(error = %e, "cannot start the network runtime");
-                    return;
-                }
+        Event::AskConfirm { container, op } => {
+            let name = with_state(|s| {
+                s.containers
+                    .iter()
+                    .find(|c| c.id == container)
+                    .map(|c| c.name.clone())
+            })
+            .flatten()
+            .unwrap_or_else(|| container.short());
+            let what = match op {
+                ContainerOp::Remove => "remove the container (its volumes are kept)",
+                _ => "kill the container immediately (SIGKILL)",
             };
-            rt.block_on(network_loop(weak, identity, cmd_rx));
-        })
-        .map(|_| ())
-}
-
-async fn network_loop(
-    weak: slint::Weak<MainWindow>,
-    identity: Arc<DeviceIdentity>,
-    mut cmd_rx: mpsc::UnboundedReceiver<Command>,
-) {
-    let mut current: Option<KnownHost> = None;
-    let mut backoff = Duration::from_secs(1);
-    loop {
-        let Some(host) = current.clone() else {
-            match cmd_rx.recv().await {
-                Some(cmd) => current = handle_command(cmd, &weak, &identity, current),
-                None => return,
-            }
-            continue;
-        };
-        tokio::select! {
-            result = session(&weak, &identity, &host) => {
-                match result {
-                    Ok(()) => return, // UI gone
-                    Err(e) => {
-                        tracing::info!(host = %host.name, error = %e, "agent session ended");
-                        let msg = match &e {
-                            ClientError::Rejected(quasar_core::protocol::ErrorCode::NotPaired) => {
-                                format!("{}: this device is no longer paired", host.name)
-                            }
-                            ClientError::AgentKeyMismatch { .. } => {
-                                format!("{}: agent key changed — possible impersonation", host.name)
-                            }
-                            _ => format!("{} unreachable — retrying", host.name),
-                        };
-                        if !deliver(&weak, Event::Disconnected(msg)) {
-                            return;
-                        }
+            ui.set_confirm_text(format!("Do you really want to {what} “{name}”?").into());
+            ui.invoke_ask_confirm();
+        }
+        Event::ActionStatus(text) => ui.set_action_status(text.into()),
+        Event::Logs(lines) => {
+            let rows = with_state(|s| {
+                for l in lines {
+                    if s.logs.len() == MAX_LOG_ROWS {
+                        s.logs.pop_front();
                     }
+                    s.logs.push_back(LogRow {
+                        stderr: l.stderr,
+                        text: l.text.into(),
+                    });
                 }
-                // Back off, but react to commands meanwhile.
-                tokio::select! {
-                    () = tokio::time::sleep(backoff) => {
-                        backoff = (backoff * 2).min(Duration::from_secs(10));
-                    }
-                    cmd = cmd_rx.recv() => match cmd {
-                        Some(cmd) => {
-                            current = handle_command(cmd, &weak, &identity, current);
-                            backoff = Duration::from_secs(1);
-                        }
-                        None => return,
-                    },
-                }
-            }
-            cmd = cmd_rx.recv() => match cmd {
-                Some(cmd) => {
-                    current = handle_command(cmd, &weak, &identity, current);
-                    backoff = Duration::from_secs(1);
-                }
-                None => return,
-            },
-        }
-    }
-}
-
-/// Handles a command; returns the host to stay connected to.
-fn handle_command(
-    cmd: Command,
-    weak: &slint::Weak<MainWindow>,
-    identity: &Arc<DeviceIdentity>,
-    current: Option<KnownHost>,
-) -> Option<KnownHost> {
-    match cmd {
-        Command::Connect(host) => Some(host),
-        Command::Discover => {
-            let weak = weak.clone();
-            tokio::task::spawn_blocking(move || match discovery::browse(Duration::from_secs(3)) {
-                Ok(found) => {
-                    deliver(&weak, Event::Discovered(found));
-                }
-                Err(e) => tracing::warn!(error = %e, "LAN discovery failed"),
-            });
-            current
-        }
-        Command::Pair { addr, code } => {
-            let weak = weak.clone();
-            let identity = Arc::clone(identity);
-            tokio::spawn(async move {
-                let event = match Client::pair(addr, &identity, &code, &device_name()).await {
-                    Ok((key, role)) => {
-                        // Fetch the host name over a normal, pinned session.
-                        let name = match Client::connect(addr, &identity, Some(key), &device_name())
-                            .await
-                        {
-                            Ok(c) => c.host().hostname.clone(),
-                            Err(_) => addr.to_string(),
-                        };
-                        tracing::info!(%addr, agent = %key.fingerprint(), role = role.as_str(), "paired");
-                        Event::Paired(KnownHost {
-                            name,
-                            addr,
-                            key: key.to_hex(),
-                        })
-                    }
-                    Err(e) => Event::PairFailed(pair_error_text(&e)),
-                };
-                deliver(&weak, event);
-            });
-            current
-        }
-    }
-}
-
-fn pair_error_text(e: &ClientError) -> String {
-    use quasar_core::protocol::ErrorCode;
-    match e {
-        ClientError::Rejected(ErrorCode::PairingClosed) => {
-            "No pairing window open: run `quasar-agent pair` on the agent.".into()
-        }
-        ClientError::Rejected(ErrorCode::PairingFailed) | ClientError::Pairing(_) => {
-            "Wrong code (or someone is interfering). Try again.".into()
-        }
-        ClientError::Timeout | ClientError::Transport(_) => "Agent unreachable.".into(),
-        other => format!("Pairing failed: {other}"),
-    }
-}
-
-/// One session; `Ok` means the UI has gone away and we should stop.
-async fn session(
-    weak: &slint::Weak<MainWindow>,
-    identity: &DeviceIdentity,
-    host: &KnownHost,
-) -> Result<(), ClientError> {
-    let pinned = PublicKey::from_hex(&host.key);
-    let mut client = Client::connect(host.addr, identity, pinned, &device_name()).await?;
-    if !deliver(weak, Event::Connected(Box::new(client.host().clone()))) {
-        return Ok(());
-    }
-    client.subscribe(Duration::from_secs(1)).await?;
-    loop {
-        let snap = client.next_metrics().await?;
-        if !deliver(weak, Event::Snapshot(Box::new(snap))) {
-            return Ok(());
+                s.logs.iter().cloned().collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+            ui.set_log_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
         }
     }
 }

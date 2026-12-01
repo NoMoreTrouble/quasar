@@ -46,6 +46,7 @@ Se nessuna variante corrisponde si usa **l'ultima**: conviene che l'ultima abbia
 | `Processes(rows: N)` | processi più attivi |
 | `LoadAverage` | load average a 1/5/15 minuti |
 | `Clock` | ora locale |
+| `Containers(rows: N)` | container Docker: stato, CPU, memoria (sola lettura) |
 
 ## Esempio minimo
 

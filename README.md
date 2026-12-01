@@ -3,9 +3,10 @@
 > Task manager di rete per la LAN: metriche dei PC, gestione dei container Docker e pannelli
 > dedicati su ESP32. Rust + Slint ovunque, zero trust in LAN.
 
-**Stato: Milestone 3 (rete sicura).** Gli agent si annunciano in LAN; desktop e CLI si
-associano con un codice monouso e ricevono le metriche su un canale cifrato e mutuamente
-autenticato (Noise XX + SPAKE2). Docker arriva con M4: vedi [`PROGRESS.md`](PROGRESS.md).
+**Stato: Milestone 4 (Docker).** Gli agent si annunciano in LAN; desktop e CLI si associano
+con un codice monouso e comunicano su un canale cifrato e mutuamente autenticato (Noise XX +
+SPAKE2). I container Docker si vedono e si gestiscono secondo il ruolo del dispositivo, con
+conferma per le azioni distruttive e audit log. Prossimo: Android (M5). Vedi [`PROGRESS.md`](PROGRESS.md).
 
 ![Quasar su 1920×1080, tema scuro](docs/img/dark-1920x1080.png)
 
@@ -59,7 +60,8 @@ cargo run -p quasar-agent -- peers               # dispositivi associati (revoke
 ```
 
 Temi e layout personalizzati: [guida utente](docs/guides/themes-and-layouts.md) ·
-Associare dispositivi: [guida al pairing](docs/guides/pairing.md).
+Associare dispositivi: [guida al pairing](docs/guides/pairing.md) ·
+Container: [guida ai container](docs/guides/containers.md).
 
 ## Documentazione
 

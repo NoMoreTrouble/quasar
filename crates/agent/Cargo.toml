@@ -29,12 +29,16 @@ sysinfo.workspace = true
 anyhow.workspace = true
 thiserror = { workspace = true, features = ["std"] }
 directories = "6"
+getrandom.workspace = true
 serde = { version = "1.0.228", features = ["derive"] }
 ron = "0.12"
+bollard = "0.21"
+futures-util = "0.3"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
+futures-util = "0.3"
 
 [lints]
 workspace = true

@@ -49,6 +49,7 @@ export component Dashboard inherits Rectangle {
         if w.kind == 11: ListWidget { width: 100%; height: 100%; title: "Processes"; items: Metrics.processes; max-rows: w.rows; }
         if w.kind == 12: TextWidget { width: 100%; height: 100%; title: "Load"; value: Metrics.load; }
         if w.kind == 13: TextWidget { width: 100%; height: 100%; title: ""; value: Metrics.clock; }
+        if w.kind == 14: ListWidget { width: 100%; height: 100%; title: "Containers"; items: Metrics.containers; max-rows: w.rows; }
     }
 }
 

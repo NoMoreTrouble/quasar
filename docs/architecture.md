@@ -69,13 +69,13 @@ flowchart TB
   fuzz["fuzz/"] --> core
 ```
 
-Stato M3:
+Stato M4:
 - `quasar-core`: metriche, protocollo v0, **schema di layout + motore a griglia, temi**;
 - `quasar-security`: identità X25519, pairing SPAKE2, peer store e finestra di pairing;
 - `quasar-net`: trasporto Noise XX, client con chiave pinnata, discovery mDNS;
-- `quasar-agent`: collector, server di sessione autenticato (solo LAN), CLI `pair`/`peers`/`discover`/`watch`;
+- `quasar-agent`: collector, server di sessione autenticato (solo LAN), **Docker in allowlist e audit log**, CLI `pair`/`peers`/`discover`/`watch`;
 - `quasar-ui`: libreria di widget Slint, dashboard e finestra desktop;
-- `quasar-desktop` (binario `quasar`): app desktop multi-host con pairing dalla UI;
+- `quasar-desktop` (binario `quasar`): app desktop multi-host con pairing dalla UI e vista Container;
 - inoltre `xtask`, `fuzz/` e lo spike firmware.
 
 ### Flusso dei dati nella UI (M2)
@@ -194,7 +194,7 @@ sequenceDiagram
   C->>A: Unsubscribe / chiusura
 ```
 
-### 5.4 Azione Docker *(bozza, M4)*
+### 5.4 Azione Docker (M4, ADR-0012)
 
 ```mermaid
 sequenceDiagram
@@ -202,13 +202,16 @@ sequenceDiagram
   participant C as Client
   participant A as Agent
   participant D as Docker
-  U->>C: "Stop container X"
-  C-->>U: conferma esplicita (azione distruttiva)
+  U->>C: "Remove container X"
+  C->>A: ContainerAction { id, container, Remove, confirm: None }
+  A->>A: ruolo ≥ admin? request_id crescente? container presente?
+  A-->>C: ConfirmRequired { token monouso, 30 s }
+  C-->>U: dialogo di conferma
   U->>C: conferma
-  C->>A: DockerAction { id richiesta, container, Stop }
-  A->>A: verifica ruolo (≥ operator; admin per le distruttive), anti-replay
+  C->>A: ContainerAction { id+1, container, Remove, confirm: token }
+  A->>A: verifica il token (legato a sessione, container, operazione)
   alt autorizzato
-    A->>D: POST /containers/X/stop (allowlist)
+    A->>D: DELETE /containers/X (senza force, senza v)
     D-->>A: esito
     A->>A: audit log (peer, azione, esito)
     A-->>C: ActionResult ok

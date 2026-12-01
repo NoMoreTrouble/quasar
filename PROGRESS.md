@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-11-30 · Branch: `m3/network` (in coda a PR #1 → #11 → M3)_
+_Ultimo aggiornamento: 2026-12-01 · Branch: `m4/docker` (in coda alla PR #12 di M3)_
 
 ## Decisioni del proprietario
 
@@ -18,10 +18,10 @@ _Ultimo aggiornamento: 2026-11-30 · Branch: `m3/network` (in coda a PR #1 → #
 | # | Milestone | Stato |
 |---|---|---|
 | M0 | Fondamenta + spike ESP32 | ✅ su `main`, CI verde (CI, Security, CodeQL, Scorecard) |
-| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | 🟡 PR #1, CI quasi tutta verde |
-| M2 | App desktop, motore di layout, temi | 🟡 PR #11 (in coda alla #1) |
-| M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | 🟡 **completata in locale** (issue #2–#9) |
-| M4 | Docker | ⚪ |
+| M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | ✅ integrata (PR #1) |
+| M2 | App desktop, motore di layout, temi | ✅ integrata (PR #11) |
+| M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | 🟡 PR #12, CI in corso |
+| M4 | Docker | 🟡 **completata in locale** (issue #13–#18) |
 | M5 | Android | ⚪ |
 | M6 | Firmware ESP32 | ⚪ |
 | M7 | Designer + OTA firmata | ⚪ |
@@ -116,11 +116,32 @@ cargo run -p quasar-agent -- peers && cargo run -p quasar-agent -- discover
 cargo run -p quasar-desktop                             # "+ Agent" → pairing dalla UI
 ```
 
+## M4: dettaglio
+
+| Attività | Issue | Stato |
+|---|---|---|
+| API Docker in allowlist via `bollard`, monitor con statistiche per container ([ADR-0012](docs/adr/0012-docker-integration.md)) | #13 | ✅ |
+| Conferma imposta dal protocollo (token monouso legato) + `request_id` crescenti | #14 | ✅ |
+| Audit log JSON lines (0600, rotazione) | #15 | ✅ |
+| Log in streaming (operator), con limiti e conteggio degli scarti | #16 | ✅ |
+| Vista Container nell'app desktop + widget `Containers` per la dashboard | #17 | ✅ |
+| Test: 7 end-to-end con motore finto + integrazione con Docker reale (job CI `docker`) | #18 | ✅ |
+
+### Demo riproducibile (M4)
+
+```sh
+cargo run -p quasar-agent -- run &                 # con Docker attivo
+cargo run -p quasar-agent -- pair --role admin
+cargo run -p quasar-desktop                        # "+ Agent" → codice → "Containers"
+tail -f ~/.local/share/quasar/audit.log            # una riga JSON per azione
+QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # contro Docker reale
+```
+
 ## Prossimi passi
 
-1. Integrare le PR in ordine (#1 → #11 → M3) appena la CI è verde.
-2. **M4, Docker**: API ristretta in allowlist (`bollard`), lista/stato/azioni/log/statistiche,
-   autorizzazione per ruolo con conferma esplicita nella UI per le azioni distruttive, audit log.
+1. Integrare la PR #12 (M3) e poi quella della M4.
+2. **M5, Android**: app Slint landscape-first (backend `android-activity`), build riproducibile e
+   firmata, pairing e dashboard; identità nell'Android Keystore.
 
 ## Domande aperte per il proprietario
 

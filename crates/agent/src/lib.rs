@@ -6,7 +6,10 @@
 //! devices get data, and only from LAN addresses (ADR-0011).
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod collector;
+pub mod container_session;
+pub mod docker;
 pub mod render;
 pub mod server;
 

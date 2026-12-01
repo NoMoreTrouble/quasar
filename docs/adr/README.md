@@ -16,3 +16,4 @@ gli ADR accettati non si modificano: si superano con un nuovo ADR.
 | [0009](0009-layout-and-theme-schema.md) | Formato di layout e tema, motore a griglia | accettata (formati v1 provvisori) |
 | [0010](0010-ui-architecture.md) | Architettura della UI e dell'app desktop | accettata |
 | [0011](0011-secure-channel-and-pairing.md) | Canale sicuro (Noise XX), pairing (SPAKE2) e autorizzazione | accettata |
+| [0012](0012-docker-integration.md) | Integrazione Docker: API in allowlist, conferme e audit log | accettata |

@@ -6,142 +6,23 @@
 //! via a man-in-the-middle proxy, plaintext clients, timeouts, limits.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code
 
+mod common;
+
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use common::{FakeSource, TestAgent, WAIT, fast_config, id};
 use quasar_agent::client::{Client, ClientError};
 use quasar_agent::collector::MetricsSource;
-use quasar_agent::server::{self, ServerConfig, ServerError};
+use quasar_agent::server::ServerConfig;
 use quasar_core::auth::Role;
-use quasar_core::metrics::{CpuMetrics, HostInfo, MemoryMetrics, MetricsSnapshot};
 use quasar_core::protocol::{ErrorCode, Payload, Welcome};
 use quasar_security::DeviceIdentity;
 use quasar_security::pairing::PairingCode;
-use quasar_security::store::{PairingWindow, PeerStore, StatePaths};
+use quasar_security::store::PeerStore;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
 use tokio::time::timeout;
-
-struct FakeSource {
-    n: u64,
-}
-
-impl MetricsSource for FakeSource {
-    fn host_info(&self) -> HostInfo {
-        HostInfo {
-            hostname: "fake-host".into(),
-            os: "TestOS 1".into(),
-            kernel: "1.0".into(),
-            cpu_brand: "FakeCPU".into(),
-            cpu_arch: "x86_64".into(),
-            logical_cores: 2,
-            physical_cores: Some(1),
-            agent_version: "test".into(),
-        }
-    }
-
-    fn sample(&mut self) -> MetricsSnapshot {
-        self.n += 1;
-        MetricsSnapshot {
-            timestamp_ms: self.n,
-            uptime_s: self.n,
-            cpu: CpuMetrics {
-                total_permille: 500,
-                per_core_permille: vec![400, 600],
-                per_core_mhz: vec![3000, 3000],
-            },
-            load: None,
-            memory: MemoryMetrics {
-                total_bytes: 100,
-                used_bytes: 40,
-                available_bytes: 60,
-                swap_total_bytes: 0,
-                swap_used_bytes: 0,
-            },
-            disks: vec![],
-            networks: vec![],
-            temperatures: vec![],
-            gpus: vec![],
-            processes: vec![],
-        }
-    }
-}
-
-struct TestAgent {
-    addr: SocketAddr,
-    paths: StatePaths,
-    agent_key: quasar_security::PublicKey,
-    _dir: tempfile::TempDir,
-    stop: Option<oneshot::Sender<()>>,
-    task: tokio::task::JoinHandle<Result<(), ServerError>>,
-}
-
-impl TestAgent {
-    /// Starts an agent; `paired` devices are written to its peer store first.
-    async fn start(config: ServerConfig, paired: &[(&DeviceIdentity, Role)]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = StatePaths::new(dir.path());
-        let mut store = PeerStore::default();
-        for (id, role) in paired {
-            store.insert(id.public_key(), "test-client", *role).unwrap();
-        }
-        store.save(&paths.peers()).unwrap();
-        let identity = DeviceIdentity::generate().unwrap();
-        let agent_key = identity.public_key();
-        let listener = server::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(server::serve(
-            listener,
-            identity,
-            paths.clone(),
-            || FakeSource { n: 0 },
-            config,
-            async {
-                let _ = stopped.await;
-            },
-        ));
-        Self {
-            addr,
-            paths,
-            agent_key,
-            _dir: dir,
-            stop: Some(stop),
-            task,
-        }
-    }
-
-    fn open_window(&self, role: Role) -> PairingCode {
-        let (w, code) = PairingWindow::open(role, 2).unwrap();
-        w.save(&self.paths.pairing()).unwrap();
-        code
-    }
-
-    async fn stop(mut self) {
-        let _ = self.stop.take().unwrap().send(());
-        timeout(Duration::from_secs(5), self.task)
-            .await
-            .expect("agent did not stop")
-            .unwrap()
-            .unwrap();
-    }
-}
-
-fn fast_config() -> ServerConfig {
-    ServerConfig {
-        sample_interval: Duration::from_millis(50),
-        handshake_timeout: Duration::from_millis(500),
-        idle_timeout: Duration::from_millis(800),
-        ..ServerConfig::default()
-    }
-}
-
-const WAIT: Duration = Duration::from_secs(5);
-
-fn id() -> DeviceIdentity {
-    DeviceIdentity::generate().unwrap()
-}
 
 #[tokio::test]
 async fn paired_device_gets_welcome_role_and_metrics() {

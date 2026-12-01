@@ -262,12 +262,24 @@ fn run_agent(
     };
     let paths = paths.clone();
     runtime()?.block_on(async move {
+        let engine: Option<std::sync::Arc<dyn quasar_agent::docker::ContainerEngine>> =
+            match quasar_agent::docker::BollardEngine::connect().await {
+                Ok(e) => {
+                    tracing::info!("Docker available");
+                    Some(std::sync::Arc::new(e))
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "Docker not available: container features disabled");
+                    None
+                }
+            };
         let listener = server::bind(listen).await?;
         server::serve(
             listener,
             identity,
             paths,
             move || SysinfoCollector::new(top),
+            engine,
             config,
             shutdown_signal(),
         )

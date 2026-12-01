@@ -159,6 +159,11 @@ pub enum WidgetKind {
     LoadAverage,
     /// Wall clock.
     Clock,
+    /// Docker containers (read-only list).
+    Containers {
+        /// Maximum rows shown.
+        rows: u8,
+    },
 }
 
 impl WidgetKind {
@@ -179,13 +184,14 @@ impl WidgetKind {
             Self::Processes { .. } => 11,
             Self::LoadAverage => 12,
             Self::Clock => 13,
+            Self::Containers { .. } => 14,
         }
     }
 
     /// Row count for list widgets, 0 otherwise.
     pub fn rows(self) -> u8 {
         match self {
-            Self::Disks { rows } | Self::Processes { rows } => rows,
+            Self::Disks { rows } | Self::Processes { rows } | Self::Containers { rows } => rows,
             _ => 0,
         }
     }

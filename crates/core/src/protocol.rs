@@ -10,6 +10,10 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Role;
+use crate::containers::{
+    ActionOutcome, ActionRequest, ContainerId, ContainerList, LogLine, limits::MAX_ERROR_LEN,
+    limits::MAX_LOG_TAIL, validate_logs,
+};
 use crate::metrics::{HostInfo, MetricsSnapshot, ValidationError, limits::MAX_LABEL_LEN};
 
 /// Current protocol version. Bumped on every incompatible change; v0 makes
@@ -81,6 +85,49 @@ pub enum Payload {
     Paired {
         /// Role granted to the new device.
         role: Role,
+    },
+    /// Start (or retune) the container list stream.
+    WatchContainers {
+        /// Desired interval, clamped like [`Subscribe`].
+        interval_ms: u32,
+    },
+    /// Stop the container list stream.
+    UnwatchContainers,
+    /// Container list (agent → client).
+    Containers(ContainerList),
+    /// Container action (client → agent).
+    ContainerAction(ActionRequest),
+    /// The action is destructive: resend it with this token to confirm.
+    ConfirmRequired {
+        /// The request being confirmed.
+        request_id: u32,
+        /// One-time token, bound to session, container and operation.
+        token: [u8; 16],
+        /// Validity of the token.
+        expires_in_s: u16,
+    },
+    /// Result of a container action (agent → client).
+    ActionResult {
+        /// The request this answers.
+        request_id: u32,
+        /// Outcome.
+        outcome: ActionOutcome,
+    },
+    /// Follow the logs of one container (replaces any previous one).
+    FollowLogs {
+        /// Container.
+        container: ContainerId,
+        /// Past lines to send first (≤ 500).
+        tail: u16,
+    },
+    /// Stop following logs.
+    StopLogs,
+    /// A batch of log lines (agent → client).
+    Logs {
+        /// Container.
+        container: ContainerId,
+        /// Lines (≤ 64, each ≤ 200 bytes).
+        lines: Vec<LogLine>,
     },
 }
 
@@ -193,6 +240,17 @@ impl Payload {
                 })
             }
             Self::Metrics(m) => m.validate(),
+            Self::Containers(list) => list.validate(),
+            Self::Logs { lines, .. } => validate_logs(lines),
+            Self::FollowLogs { tail, .. } if *tail > MAX_LOG_TAIL => {
+                Err(ValidationError::OutOfRange { field: "logs.tail" })
+            }
+            Self::ActionResult {
+                outcome: ActionOutcome::Failed(msg),
+                ..
+            } if msg.len() > MAX_ERROR_LEN => Err(ValidationError::LabelTooLong {
+                field: "action.error",
+            }),
             _ => Ok(()),
         }
     }
