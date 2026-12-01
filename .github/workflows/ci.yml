@@ -84,15 +84,32 @@ jobs:
       - name: Build twice from different paths and compare
         run: |
           cargo xtask android --release --unsigned | tee first.log
-          git clone -q "$GITHUB_WORKSPACE" "$RUNNER_TEMP/quasar-copy"
+          # Same commit, different path, cold target directory.
+          git clone -q --no-checkout "$GITHUB_WORKSPACE" "$RUNNER_TEMP/quasar-copy"
+          git -C "$RUNNER_TEMP/quasar-copy" checkout -q --detach "$(git rev-parse HEAD)"
           (cd "$RUNNER_TEMP/quasar-copy" && cargo xtask android --release --unsigned) | tee second.log
           a=$(grep 'unsigned APK sha256' first.log); b=$(grep 'unsigned APK sha256' second.log)
           echo "$a"; echo "$b"
-          test "$a" = "$b"
+          if [ "$a" != "$b" ]; then
+            echo "::error::the two builds differ; per-entry CRC32 below"
+            diff <(unzip -v target/android/*-unsigned.apk) \
+                 <(unzip -v "$RUNNER_TEMP"/quasar-copy/target/android/*-unsigned.apk) || true
+            mkdir -p repro && cp target/android/*-unsigned.apk repro/first.apk
+            cp "$RUNNER_TEMP"/quasar-copy/target/android/*-unsigned.apk repro/second.apk
+            cp target/android/work/libquasar.so repro/first.so
+            cp "$RUNNER_TEMP"/quasar-copy/target/android/work/libquasar.so repro/second.so
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: quasar-android-unsigned
           path: target/android/*-unsigned.apk
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-repro-diff
+          path: repro/
+          if-no-files-found: ignore
 
   msrv:
     name: MSRV (1.95)
