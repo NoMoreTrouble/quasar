@@ -30,7 +30,7 @@ embedded-hal = "1"
 embedded-graphics-core = "0.4"
 # Without `std`: snow's `std` feature unconditionally enables `ring`, whose C
 # objects do not link for Xtensa. Pure-Rust primitives only.
-snow = { version = "0.10", default-features = false, features = ["default-resolver-crypto"] }
+snow = { version = "0.10.2", default-features = false, features = ["default-resolver-crypto"] }
 
 [build-dependencies]
 embuild = "0.33"
