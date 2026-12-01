@@ -64,6 +64,36 @@ jobs:
         env:
           QUASAR_DOCKER_TESTS: "1"
 
+  android:
+    name: Android APK (reproducible)
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: "28.2.13676358"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install && rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: SDK packages (pinned)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;$NDK_VERSION"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Build twice from different paths and compare
+        run: |
+          cargo xtask android --release --unsigned | tee first.log
+          git clone -q "$GITHUB_WORKSPACE" "$RUNNER_TEMP/quasar-copy"
+          (cd "$RUNNER_TEMP/quasar-copy" && cargo xtask android --release --unsigned) | tee second.log
+          a=$(grep 'unsigned APK sha256' first.log); b=$(grep 'unsigned APK sha256' second.log)
+          echo "$a"; echo "$b"
+          test "$a" = "$b"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quasar-android-unsigned
+          path: target/android/*-unsigned.apk
+
   msrv:
     name: MSRV (1.95)
     runs-on: ubuntu-latest
