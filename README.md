@@ -3,9 +3,9 @@
 > Task manager di rete per la LAN: metriche dei PC, gestione dei container Docker e pannelli
 > dedicati su ESP32. Rust + Slint ovunque, zero trust in LAN.
 
-**Stato: Milestone 2 (app desktop).** L'agent raccoglie le metriche locali; l'app desktop le
-mostra con layout adattivi e temi personalizzabili. La rete sicura tra più PC arriva con M3:
-vedi [`PROGRESS.md`](PROGRESS.md).
+**Stato: Milestone 3 (rete sicura).** Gli agent si annunciano in LAN; desktop e CLI si
+associano con un codice monouso e ricevono le metriche su un canale cifrato e mutuamente
+autenticato (Noise XX + SPAKE2). Docker arriva con M4: vedi [`PROGRESS.md`](PROGRESS.md).
 
 ![Quasar su 1920×1080, tema scuro](docs/img/dark-1920x1080.png)
 
@@ -43,23 +43,28 @@ vedi [`PROGRESS.md`](PROGRESS.md).
 ## Provare
 
 ```sh
-cargo xtask ci                              # gate di qualità locali
-cargo run -p quasar-agent -- snapshot       # un campione delle metriche locali
-cargo run -p quasar-agent -- run            # agent su 127.0.0.1:7878 (solo loopback fino a M3)
-cargo run -p quasar-agent -- watch          # in un altro terminale: dashboard testuale live
-cargo run -p quasar-agent -- watch --json   # oppure uno snapshot JSON per riga
-cargo run -p quasar-desktop                 # app desktop (con l'agent avviato)
+cargo xtask ci                                   # gate di qualità locali
+
+# Sul PC da monitorare
+cargo run -p quasar-agent -- run                 # ascolta su :7878 (solo client in LAN)
+cargo run -p quasar-agent -- pair --role admin   # stampa un codice monouso (2 minuti)
+
+# Su un altro PC (o lo stesso)
+cargo run -p quasar-desktop                      # "+ Agent" → scegli l'agent scoperto → inserisci il codice
+# oppure da terminale:
+cargo run -p quasar-agent -- discover
+cargo run -p quasar-agent -- --state-dir /tmp/client watch --addr <ip>:7878 --pair <codice>
+
+cargo run -p quasar-agent -- peers               # dispositivi associati (revoke / role)
 ```
 
-Temi e layout personalizzati: [guida utente](docs/guides/themes-and-layouts.md).
-
-Spike ESP32 in emulazione (QEMU, con handshake Noise verso l'host): vedi
-[`firmware-esp32/README.md`](firmware-esp32/README.md).
+Temi e layout personalizzati: [guida utente](docs/guides/themes-and-layouts.md) ·
+Associare dispositivi: [guida al pairing](docs/guides/pairing.md).
 
 ## Documentazione
 
 - [Architettura](docs/architecture.md) · [ADR](docs/adr/README.md) · [Protocollo](docs/protocol.md)
-- [Threat model](docs/security/threat-model.md) · [Piano di pentest](docs/security/pentest-plan.md) · [Policy di sicurezza](SECURITY.md)
+- [Pairing e sicurezza dei dispositivi](docs/guides/pairing.md) · [Threat model](docs/security/threat-model.md) · [Piano di pentest](docs/security/pentest-plan.md) · [Policy di sicurezza](SECURITY.md)
 - [Schema di layout](docs/layout-schema.md) · [Temi](docs/theming.md) · [Guida temi e layout](docs/guides/themes-and-layouts.md)
 - [Guida alla build](docs/guides/build.md) · [Contribuire](CONTRIBUTING.md)
 

@@ -1,32 +1,38 @@
-//! Session server: serves metrics to clients over length-prefixed frames.
+//! Session server over the secure transport (ADR-0011).
 //!
-//! One blocking sampler thread publishes snapshots on a `watch` channel; each
-//! connection runs a small state machine (`Hello` → `Welcome` → optional
-//! `Subscribe`) and forwards snapshots at the interval the client asked for.
+//! One blocking sampler thread publishes snapshots on a `watch` channel. Each
+//! connection: LAN-only address check → Noise XX handshake → the peer's static
+//! key decides everything, before any application message is parsed:
 //!
-//! Defensive limits: loopback-only listening until Milestone 3, a maximum
-//! number of concurrent connections, a handshake timeout, an idle timeout for
-//! unsubscribed sessions, a cap on protocol violations per session, and the
-//! frame limits enforced by `quasar-core`.
+//! - **paired** → `Hello` → `Welcome { role }` → optional `Subscribe` stream;
+//! - **unpaired** → only the SPAKE2 pairing exchange, and only while a local
+//!   pairing window is open (`quasar-agent pair`).
+//!
+//! The peer store is re-read when its file changes, so revocations made with
+//! `quasar-agent peers revoke` apply to running sessions too.
 
 use std::future::Future;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
+use quasar_core::auth::{Action, Role, authorize};
 use quasar_core::metrics::{HostInfo, MetricsSnapshot};
 use quasar_core::protocol::{
-    ErrorCode, MAX_INTERVAL_MS, MIN_INTERVAL_MS, Payload, Subscribe, Welcome,
+    ErrorCode, MAX_INTERVAL_MS, MIN_INTERVAL_MS, PairReply, Payload, Subscribe, Welcome,
 };
-use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use quasar_net::discovery::is_lan_ip;
+use quasar_net::transport::{self, PeerInfo, SecureReader, SecureWriter, TransportError};
+use quasar_security::pairing::AgentPairing;
+use quasar_security::store::{MAX_PAIRING_FAILURES, PairingWindow, PeerStore, StatePaths};
+use quasar_security::{DeviceIdentity, PublicKey};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::collector::MetricsSource;
-use quasar_net::transport::{TransportError, read_envelope, write_payload};
 
-/// Default TCP port (provisional until the transport is finalised in M3).
+/// Default TCP port.
 pub const DEFAULT_PORT: u16 = 7878;
 
 /// Tunables of the server.
@@ -36,12 +42,14 @@ pub struct ServerConfig {
     pub sample_interval: Duration,
     /// Maximum number of concurrent sessions.
     pub max_connections: usize,
-    /// Time allowed between connect and `Hello`.
+    /// Time allowed for the Noise handshake and for each pairing/greeting step.
     pub handshake_timeout: Duration,
     /// An unsubscribed session silent for this long is closed.
     pub idle_timeout: Duration,
     /// Protocol violations tolerated per session before it is closed.
     pub max_violations: u32,
+    /// Accept connections from non-LAN addresses (tests only; never in production).
+    pub allow_non_lan: bool,
 }
 
 impl Default for ServerConfig {
@@ -52,46 +60,89 @@ impl Default for ServerConfig {
             handshake_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_secs(120),
             max_violations: 8,
+            allow_non_lan: false,
         }
     }
 }
 
-/// Server start-up errors.
+/// Server errors.
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
-    /// Listening outside loopback is refused until the encrypted channel exists.
-    #[error(
-        "refusing to listen on {0}: until the encrypted channel (Milestone 3) only loopback \
-         addresses are allowed"
-    )]
-    NotLoopback(SocketAddr),
     /// Socket error.
     #[error("i/o: {0}")]
     Io(#[from] std::io::Error),
+    /// Invalid peer store.
+    #[error("peer store: {0}")]
+    Store(#[from] quasar_security::store::StoreError),
 }
 
-/// Fails unless `addr` is a loopback address.
+/// Binds the listener.
 ///
 /// # Errors
-/// [`ServerError::NotLoopback`].
-pub fn ensure_loopback(addr: SocketAddr) -> Result<(), ServerError> {
-    if addr.ip().is_loopback() {
-        Ok(())
-    } else {
-        Err(ServerError::NotLoopback(addr))
-    }
-}
-
-/// Binds a listener after checking the address policy.
-///
-/// # Errors
-/// [`ServerError::NotLoopback`] or a bind error.
+/// Bind errors.
 pub async fn bind(addr: SocketAddr) -> Result<TcpListener, ServerError> {
-    ensure_loopback(addr)?;
     Ok(TcpListener::bind(addr).await?)
 }
 
 type Snapshot = Option<Arc<MetricsSnapshot>>;
+
+/// Paired devices, re-read when the file changes.
+struct PeersCache {
+    store: PeerStore,
+    mtime: Option<SystemTime>,
+}
+
+/// State shared by all sessions.
+struct Shared {
+    identity: DeviceIdentity,
+    paths: StatePaths,
+    peers: Mutex<PeersCache>,
+    pairing_failures: Mutex<u32>,
+    host: HostInfo,
+    config: ServerConfig,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    fn mtime(&self) -> Option<SystemTime> {
+        std::fs::metadata(self.paths.peers())
+            .and_then(|m| m.modified())
+            .ok()
+    }
+
+    /// Current role of `key`, reloading the store if the file changed.
+    fn role_of(&self, key: &PublicKey) -> Option<Role> {
+        let mut cache = lock(&self.peers);
+        let mtime = self.mtime();
+        if mtime != cache.mtime {
+            match PeerStore::load(&self.paths.peers()) {
+                Ok(store) => {
+                    cache.store = store;
+                    cache.mtime = mtime;
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "cannot reload peer store; keeping the previous one");
+                }
+            }
+        }
+        cache.store.get(key).map(|p| p.role)
+    }
+
+    fn add_peer(&self, key: PublicKey, name: &str, role: Role) -> Result<(), ServerError> {
+        let mut cache = lock(&self.peers);
+        // Start from the file, so concurrent CLI edits are not lost.
+        let mut store =
+            PeerStore::load(&self.paths.peers()).unwrap_or_else(|_| cache.store.clone());
+        store.insert(key, name, role)?;
+        store.save(&self.paths.peers())?;
+        cache.store = store;
+        cache.mtime = self.mtime();
+        Ok(())
+    }
+}
 
 /// Runs the server until `shutdown` resolves.
 ///
@@ -99,10 +150,11 @@ type Snapshot = Option<Arc<MetricsSnapshot>>;
 /// not be `Send`.
 ///
 /// # Errors
-/// [`ServerError::NotLoopback`] if the listener is not bound to loopback
-/// (checked again here as defence in depth), or a fatal socket error.
+/// An unreadable peer store or a fatal socket error.
 pub async fn serve<S, F>(
     listener: TcpListener,
+    identity: DeviceIdentity,
+    paths: StatePaths,
     make_source: F,
     config: ServerConfig,
     shutdown: impl Future<Output = ()>,
@@ -111,13 +163,11 @@ where
     S: MetricsSource,
     F: FnOnce() -> S + Send + 'static,
 {
-    ensure_loopback(listener.local_addr()?)?;
+    let store = PeerStore::load(&paths.peers())?;
     let (metrics_tx, metrics_rx) = watch::channel::<Snapshot>(None);
     let (stop_tx, stop_rx) = watch::channel(false);
     let (host_tx, host_rx) = tokio::sync::oneshot::channel();
 
-    // Sampler thread: exits when the server stops (stop flag) or every
-    // receiver is gone.
     let interval = config.sample_interval;
     let sampler_stop = stop_rx.clone();
     std::thread::Builder::new()
@@ -142,15 +192,27 @@ where
                 }
             }
         })?;
+    let host = host_rx
+        .await
+        .map_err(|_| std::io::Error::other("sampler thread failed to start"))?;
 
-    let host = Arc::new(
-        host_rx
-            .await
-            .map_err(|_| std::io::Error::other("sampler thread failed to start"))?,
+    let mtime = std::fs::metadata(paths.peers())
+        .and_then(|m| m.modified())
+        .ok();
+    let shared = Arc::new(Shared {
+        peers: Mutex::new(PeersCache { store, mtime }),
+        identity,
+        paths,
+        pairing_failures: Mutex::new(0),
+        host,
+        config,
+    });
+    let permits = Arc::new(Semaphore::new(shared.config.max_connections));
+    tracing::info!(
+        addr = %listener.local_addr()?,
+        fingerprint = %shared.identity.fingerprint(),
+        "agent listening (Noise XX, LAN only)"
     );
-    let permits = Arc::new(Semaphore::new(config.max_connections));
-    let config = Arc::new(config);
-    tracing::info!(addr = %listener.local_addr()?, "agent listening (loopback only)");
 
     tokio::pin!(shutdown);
     loop {
@@ -160,31 +222,29 @@ where
                 let (stream, peer) = match accepted {
                     Ok(a) => a,
                     Err(e) => {
-                        // e.g. EMFILE: back off instead of spinning.
                         tracing::warn!(error = %e, "accept failed");
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     }
                 };
-                if let Ok(permit) = Arc::clone(&permits).try_acquire_owned() {
-                    let session = Session::new(
-                        Arc::clone(&host),
-                        metrics_rx.clone(),
-                        stop_rx.clone(),
-                        Arc::clone(&config),
-                        peer,
-                    );
-                    tokio::spawn(async move {
-                        session.run(stream).await;
-                        drop(permit);
-                    });
-                } else {
-                    tracing::warn!(%peer, "connection limit reached");
-                    tokio::spawn(async move {
-                        let (_, mut wr) = stream.into_split();
-                        let _ = write_payload(&mut wr, Payload::Error(ErrorCode::TooManyConnections)).await;
-                    });
+                if !shared.config.allow_non_lan && !is_lan_ip(peer.ip()) {
+                    tracing::warn!(%peer, "refused: not a LAN address");
+                    continue; // dropping the stream closes it
                 }
+                let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                    tracing::warn!(%peer, "connection limit reached");
+                    continue;
+                };
+                let session = Session {
+                    shared: Arc::clone(&shared),
+                    metrics: metrics_rx.clone(),
+                    stop: stop_rx.clone(),
+                    peer,
+                };
+                tokio::spawn(async move {
+                    session.run(stream).await;
+                    drop(permit);
+                });
             }
         }
     }
@@ -200,57 +260,188 @@ fn effective_interval(req: Subscribe, sample_interval: Duration) -> Duration {
 }
 
 struct Session {
-    host: Arc<HostInfo>,
+    shared: Arc<Shared>,
     metrics: watch::Receiver<Snapshot>,
     stop: watch::Receiver<bool>,
-    config: Arc<ServerConfig>,
     peer: SocketAddr,
-    subscription: Option<Duration>,
-    last_sent: Option<Instant>,
-    violations: u32,
 }
 
 /// What to do after handling one inbound message.
 enum Step {
-    /// Keep the session, optionally sending a reply.
     Continue(Option<Payload>),
-    /// Close the session.
     Close,
 }
 
+async fn reject(wr: &mut SecureWriter, code: ErrorCode, peer: SocketAddr, why: &str) {
+    tracing::info!(%peer, reason = why, "session rejected");
+    let _ = wr.write_payload(Payload::Error(code)).await;
+}
+
 impl Session {
-    fn new(
-        host: Arc<HostInfo>,
-        metrics: watch::Receiver<Snapshot>,
-        stop: watch::Receiver<bool>,
-        config: Arc<ServerConfig>,
-        peer: SocketAddr,
-    ) -> Self {
-        Self {
-            host,
-            metrics,
-            stop,
-            config,
-            peer,
-            subscription: None,
-            last_sent: None,
-            violations: 0,
+    async fn run(self, stream: TcpStream) {
+        let peer = self.peer;
+        let within = self.shared.config.handshake_timeout;
+        let (mut rd, mut wr, info) =
+            match transport::accept(stream, &self.shared.identity, within).await {
+                Ok(t) => t,
+                Err(e) => {
+                    tracing::info!(%peer, error = %e, "handshake failed");
+                    return;
+                }
+            };
+        let key = info.remote_key;
+        let role = if let Some(role) = self.shared.role_of(&key) {
+            role
+        } else {
+            match self.pair(&mut rd, &mut wr, &info).await {
+                Some(role) => role,
+                None => return,
+            }
+        };
+        self.paired_session(rd, wr, key, role).await;
+    }
+
+    /// Runs the pairing exchange with an unpaired device. Returns its role on success.
+    async fn pair(
+        &self,
+        rd: &mut SecureReader,
+        wr: &mut SecureWriter,
+        info: &PeerInfo,
+    ) -> Option<Role> {
+        let peer = self.peer;
+        let within = self.shared.config.handshake_timeout;
+        let Ok(Ok(first)) = timeout(within, rd.read_envelope()).await else {
+            return None;
+        };
+        let Payload::PairStart(start) = first.payload else {
+            reject(wr, ErrorCode::NotPaired, peer, "unpaired device").await;
+            return None;
+        };
+        let window_path = self.shared.paths.pairing();
+        let Some((window, code)) = PairingWindow::load_active(&window_path) else {
+            reject(wr, ErrorCode::PairingClosed, peer, "no pairing window").await;
+            return None;
+        };
+        let me = self.shared.identity.public_key();
+        let Ok((pending, spake2, confirm)) = AgentPairing::respond(
+            &code,
+            &info.remote_key,
+            &me,
+            &info.handshake_hash,
+            &start.spake2,
+        ) else {
+            self.pairing_failed(wr, "malformed pairing message").await;
+            return None;
+        };
+        if wr
+            .write_payload(Payload::PairReply(PairReply { spake2, confirm }))
+            .await
+            .is_err()
+        {
+            return None;
+        }
+        let Ok(Ok(finish)) = timeout(within, rd.read_envelope()).await else {
+            // A client that gives up after our reply (its check of our
+            // confirmation failed: wrong code) counts as a failed attempt.
+            self.count_failure();
+            return None;
+        };
+        let Payload::PairFinish(finish) = finish.payload else {
+            self.pairing_failed(wr, "unexpected pairing message").await;
+            return None;
+        };
+        if pending.verify(&finish.confirm).is_err() {
+            self.pairing_failed(wr, "wrong code or confirmation").await;
+            return None;
+        }
+        // Success: the code is single-use.
+        PairingWindow::close(&window_path);
+        *lock(&self.shared.pairing_failures) = 0;
+        if let Err(e) = self
+            .shared
+            .add_peer(info.remote_key, &start.client_name, window.role)
+        {
+            tracing::error!(error = %e, "cannot save the new peer");
+            let _ = wr
+                .write_payload(Payload::Error(ErrorCode::PairingFailed))
+                .await;
+            return None;
+        }
+        tracing::info!(
+            %peer,
+            name = %start.client_name,
+            fingerprint = %info.remote_key.fingerprint(),
+            role = window.role.as_str(),
+            "device paired"
+        );
+        wr.write_payload(Payload::Paired { role: window.role })
+            .await
+            .ok()
+            .map(|()| window.role)
+    }
+
+    fn count_failure(&self) {
+        let mut failures = lock(&self.shared.pairing_failures);
+        *failures += 1;
+        if *failures >= MAX_PAIRING_FAILURES {
+            PairingWindow::close(&self.shared.paths.pairing());
+            *failures = 0;
+            tracing::warn!("too many failed pairing attempts: pairing window closed");
         }
     }
 
-    async fn run(mut self, stream: TcpStream) {
+    async fn pairing_failed(&self, wr: &mut SecureWriter, why: &str) {
+        self.count_failure();
+        reject(wr, ErrorCode::PairingFailed, self.peer, why).await;
+    }
+
+    async fn greet(&self, rd: &mut SecureReader, wr: &mut SecureWriter, role: Role) -> bool {
         let peer = self.peer;
-        let (mut rd, mut wr) = stream.into_split();
-        if !self.handshake(&mut rd, &mut wr).await {
+        let within = self.shared.config.handshake_timeout;
+        match timeout(within, rd.read_envelope()).await {
+            Ok(Ok(env)) => {
+                let Payload::Hello(h) = env.payload else {
+                    reject(wr, ErrorCode::HelloRequired, peer, "no hello").await;
+                    return false;
+                };
+                tracing::info!(%peer, client = %h.client_name, role = role.as_str(), "session started");
+            }
+            Ok(Err(TransportError::Codec(_))) => {
+                reject(wr, ErrorCode::InvalidFrame, peer, "invalid frame").await;
+                return false;
+            }
+            Ok(Err(_)) => return false,
+            Err(_) => {
+                reject(wr, ErrorCode::Timeout, peer, "hello timeout").await;
+                return false;
+            }
+        }
+        let welcome = Payload::Welcome(Welcome {
+            host: self.shared.host.clone(),
+            role,
+        });
+        wr.write_payload(welcome).await.is_ok()
+    }
+
+    async fn paired_session(
+        mut self,
+        mut rd: SecureReader,
+        mut wr: SecureWriter,
+        key: PublicKey,
+        role: Role,
+    ) {
+        let peer = self.peer;
+        if !self.greet(&mut rd, &mut wr, role).await {
             return;
         }
+        let cfg = self.shared.config.clone();
 
-        // Reads are not cancel-safe, so they run in their own task and are
-        // delivered through a channel that `select!` can poll safely.
+        // Reads are not cancel-safe: they run in their own task and arrive
+        // through a channel that `select!` can poll safely.
         let (in_tx, mut in_rx) = mpsc::channel(8);
         let reader = tokio::spawn(async move {
             loop {
-                let r = read_envelope(&mut rd).await;
+                let r = rd.read_envelope().await;
                 let last = r.is_err();
                 if in_tx.send(r).await.is_err() || last {
                     break;
@@ -258,30 +449,36 @@ impl Session {
             }
         });
 
-        let mut idle_deadline = Instant::now() + self.config.idle_timeout;
+        let mut state = SessionState {
+            role,
+            subscription: None,
+            last_sent: None,
+            violations: 0,
+        };
+        let mut idle_deadline = Instant::now() + cfg.idle_timeout;
         loop {
             tokio::select! {
                 _ = self.stop.changed() => break,
-                () = sleep_until(idle_deadline), if self.subscription.is_none() => {
-                    let _ = write_payload(&mut wr, Payload::Error(ErrorCode::Timeout)).await;
+                () = sleep_until(idle_deadline), if state.subscription.is_none() => {
+                    let _ = wr.write_payload(Payload::Error(ErrorCode::Timeout)).await;
                     tracing::info!(%peer, "idle session closed");
                     break;
                 }
                 msg = in_rx.recv() => {
-                    idle_deadline = Instant::now() + self.config.idle_timeout;
+                    idle_deadline = Instant::now() + cfg.idle_timeout;
                     let step = match msg {
                         None | Some(Err(TransportError::Closed | TransportError::Io(_))) => Step::Close,
-                        Some(Err(TransportError::Codec(e))) => {
-                            tracing::debug!(%peer, error = %e, "invalid frame");
-                            let _ = write_payload(&mut wr, Payload::Error(ErrorCode::InvalidFrame)).await;
+                        Some(Err(e)) => {
+                            tracing::info!(%peer, error = %e, "invalid or tampered frame");
+                            let _ = wr.write_payload(Payload::Error(ErrorCode::InvalidFrame)).await;
                             Step::Close
                         }
-                        Some(Ok(env)) => self.on_message(&env.payload),
+                        Some(Ok(env)) => state.on_message(&env.payload, &mut self.metrics, &cfg, peer),
                     };
                     match step {
                         Step::Close => break,
                         Step::Continue(Some(reply)) => {
-                            if write_payload(&mut wr, reply).await.is_err() {
+                            if wr.write_payload(reply).await.is_err() {
                                 break;
                             }
                         }
@@ -292,8 +489,15 @@ impl Session {
                     if changed.is_err() {
                         break;
                     }
-                    if let Some(m) = self.due_metrics()
-                        && write_payload(&mut wr, m).await.is_err()
+                    // Revocation or role change made while connected.
+                    let Some(current) = self.shared.role_of(&key) else {
+                        let _ = wr.write_payload(Payload::Error(ErrorCode::NotPaired)).await;
+                        tracing::info!(%peer, "device revoked: session closed");
+                        break;
+                    };
+                    state.role = current;
+                    if let Some(m) = state.due_metrics(&mut self.metrics, cfg.sample_interval)
+                        && wr.write_payload(m).await.is_err()
                     {
                         break;
                     }
@@ -303,48 +507,33 @@ impl Session {
         reader.abort();
         tracing::info!(%peer, "session ended");
     }
+}
 
-    /// The very first frame must be `Hello`, within the handshake timeout.
-    /// Returns `false` if the session must end.
-    async fn handshake(&self, rd: &mut OwnedReadHalf, wr: &mut OwnedWriteHalf) -> bool {
-        let peer = self.peer;
-        let hello = match timeout(self.config.handshake_timeout, read_envelope(rd)).await {
-            Err(_) => {
-                reject(wr, ErrorCode::Timeout, peer, "handshake timeout").await;
-                return false;
-            }
-            Ok(Err(TransportError::Codec(e))) => {
-                tracing::debug!(%peer, error = %e, "invalid first frame");
-                reject(wr, ErrorCode::InvalidFrame, peer, "invalid frame").await;
-                return false;
-            }
-            Ok(Err(_)) => return false,
-            Ok(Ok(env)) => {
-                let Payload::Hello(h) = env.payload else {
-                    reject(wr, ErrorCode::HelloRequired, peer, "no hello").await;
-                    return false;
-                };
-                h
-            }
-        };
-        tracing::info!(%peer, client = %hello.client_name, "session started");
-        let welcome = Payload::Welcome(Welcome {
-            host: (*self.host).clone(),
-        });
-        write_payload(wr, welcome).await.is_ok()
-    }
+struct SessionState {
+    role: Role,
+    subscription: Option<Duration>,
+    last_sent: Option<Instant>,
+    violations: u32,
+}
 
-    /// Session state machine for one valid inbound message.
-    fn on_message(&mut self, payload: &Payload) -> Step {
-        let peer = self.peer;
+impl SessionState {
+    fn on_message(
+        &mut self,
+        payload: &Payload,
+        metrics: &mut watch::Receiver<Snapshot>,
+        cfg: &ServerConfig,
+        peer: SocketAddr,
+    ) -> Step {
         match payload {
             Payload::Ping { nonce } => Step::Continue(Some(Payload::Pong { nonce: *nonce })),
             Payload::Subscribe(req) => {
-                let iv = effective_interval(*req, self.config.sample_interval);
+                if !authorize(self.role, Action::ReadMetrics) {
+                    return Step::Continue(Some(Payload::Error(ErrorCode::Forbidden)));
+                }
+                let iv = effective_interval(*req, cfg.sample_interval);
                 tracing::debug!(%peer, interval_ms = iv.as_millis(), "subscribed");
                 self.subscription = Some(iv);
-                // Send the latest snapshot right away, if any.
-                let latest = self.metrics.borrow_and_update().clone();
+                let latest = metrics.borrow_and_update().clone();
                 self.last_sent = latest.as_ref().map(|_| Instant::now());
                 Step::Continue(latest.map(|s| Payload::Metrics(Box::new((*s).clone()))))
             }
@@ -357,9 +546,9 @@ impl Session {
                 Step::Close
             }
             Payload::Pong { .. } => Step::Continue(None),
-            Payload::Hello(_) | Payload::Welcome(_) | Payload::Metrics(_) => {
+            _ => {
                 self.violations += 1;
-                if self.violations > self.config.max_violations {
+                if self.violations > cfg.max_violations {
                     tracing::info!(%peer, "too many protocol violations");
                     Step::Close
                 } else {
@@ -369,22 +558,22 @@ impl Session {
         }
     }
 
-    /// The latest snapshot, if subscribed and the interval has elapsed.
-    fn due_metrics(&mut self) -> Option<Payload> {
+    fn due_metrics(
+        &mut self,
+        metrics: &mut watch::Receiver<Snapshot>,
+        sample_interval: Duration,
+    ) -> Option<Payload> {
         let iv = self.subscription?;
-        let half_tick = self.config.sample_interval / 2;
-        if self.last_sent.is_some_and(|t| t.elapsed() + half_tick < iv) {
+        if self
+            .last_sent
+            .is_some_and(|t| t.elapsed() + sample_interval / 2 < iv)
+        {
             return None;
         }
-        let latest = self.metrics.borrow_and_update().clone()?;
+        let latest = metrics.borrow_and_update().clone()?;
         self.last_sent = Some(Instant::now());
         Some(Payload::Metrics(Box::new((*latest).clone())))
     }
-}
-
-async fn reject(wr: &mut OwnedWriteHalf, code: ErrorCode, peer: SocketAddr, why: &str) {
-    tracing::info!(%peer, reason = why, "session rejected");
-    let _ = write_payload(wr, Payload::Error(code)).await;
 }
 
 #[cfg(test)]
@@ -401,19 +590,5 @@ mod tests {
             iv(u32::MAX),
             Duration::from_millis(u64::from(MAX_INTERVAL_MS))
         );
-        let fast = Duration::from_millis(10);
-        assert_eq!(
-            effective_interval(Subscribe { interval_ms: 0 }, fast),
-            Duration::from_millis(u64::from(MIN_INTERVAL_MS))
-        );
-    }
-
-    #[test]
-    fn loopback_policy() {
-        assert!(ensure_loopback("127.0.0.1:1".parse().unwrap()).is_ok());
-        assert!(ensure_loopback("[::1]:1".parse().unwrap()).is_ok());
-        assert!(ensure_loopback("0.0.0.0:1".parse().unwrap()).is_err());
-        assert!(ensure_loopback("192.168.1.10:1".parse().unwrap()).is_err());
-        assert!(ensure_loopback("[::]:1".parse().unwrap()).is_err());
     }
 }

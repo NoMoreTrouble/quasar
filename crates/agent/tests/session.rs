@@ -1,8 +1,9 @@
-//! End-to-end session tests against a real server on loopback with a fake
-//! metrics source. Includes the negative security tests required by the
-//! threat model (§5): malformed/oversize frames, protocol violations,
-//! timeouts, connection limits and the loopback-only policy.
-
+//! End-to-end tests against a real agent (Noise XX on loopback, fake metrics).
+//!
+//! Covers the negative security tests required by the threat model (§5):
+//! unpaired device rejected, pairing (wrong code, closed window, single use,
+//! attempt limit), live revocation, pinned-key mismatch, replay and tampering
+//! via a man-in-the-middle proxy, plaintext clients, timeouts, limits.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // test code
 
 use std::net::SocketAddr;
@@ -11,13 +12,14 @@ use std::time::Duration;
 use quasar_agent::client::{Client, ClientError};
 use quasar_agent::collector::MetricsSource;
 use quasar_agent::server::{self, ServerConfig, ServerError};
-use quasar_agent::transport::{TransportError, read_envelope, write_payload};
+use quasar_core::auth::Role;
 use quasar_core::metrics::{CpuMetrics, HostInfo, MemoryMetrics, MetricsSnapshot};
-use quasar_core::protocol::{
-    Envelope, ErrorCode, Hello, LEN_PREFIX, Payload, Subscribe, Welcome, encode_prefixed,
-};
-use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
+use quasar_core::protocol::{ErrorCode, Payload, Welcome};
+use quasar_security::DeviceIdentity;
+use quasar_security::pairing::PairingCode;
+use quasar_security::store::{PairingWindow, PeerStore, StatePaths};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
@@ -66,19 +68,34 @@ impl MetricsSource for FakeSource {
     }
 }
 
-struct TestServer {
+struct TestAgent {
     addr: SocketAddr,
+    paths: StatePaths,
+    agent_key: quasar_security::PublicKey,
+    _dir: tempfile::TempDir,
     stop: Option<oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<Result<(), ServerError>>,
 }
 
-impl TestServer {
-    async fn start(config: ServerConfig) -> Self {
+impl TestAgent {
+    /// Starts an agent; `paired` devices are written to its peer store first.
+    async fn start(config: ServerConfig, paired: &[(&DeviceIdentity, Role)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = StatePaths::new(dir.path());
+        let mut store = PeerStore::default();
+        for (id, role) in paired {
+            store.insert(id.public_key(), "test-client", *role).unwrap();
+        }
+        store.save(&paths.peers()).unwrap();
+        let identity = DeviceIdentity::generate().unwrap();
+        let agent_key = identity.public_key();
         let listener = server::bind("127.0.0.1:0".parse().unwrap()).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(server::serve(
             listener,
+            identity,
+            paths.clone(),
             || FakeSource { n: 0 },
             config,
             async {
@@ -87,16 +104,25 @@ impl TestServer {
         ));
         Self {
             addr,
+            paths,
+            agent_key,
+            _dir: dir,
             stop: Some(stop),
             task,
         }
+    }
+
+    fn open_window(&self, role: Role) -> PairingCode {
+        let (w, code) = PairingWindow::open(role, 2).unwrap();
+        w.save(&self.paths.pairing()).unwrap();
+        code
     }
 
     async fn stop(mut self) {
         let _ = self.stop.take().unwrap().send(());
         timeout(Duration::from_secs(5), self.task)
             .await
-            .expect("server did not stop")
+            .expect("agent did not stop")
             .unwrap()
             .unwrap();
     }
@@ -105,230 +131,358 @@ impl TestServer {
 fn fast_config() -> ServerConfig {
     ServerConfig {
         sample_interval: Duration::from_millis(50),
-        handshake_timeout: Duration::from_millis(300),
-        idle_timeout: Duration::from_millis(500),
+        handshake_timeout: Duration::from_millis(500),
+        idle_timeout: Duration::from_millis(800),
         ..ServerConfig::default()
     }
 }
 
 const WAIT: Duration = Duration::from_secs(5);
 
-async fn raw_hello(addr: SocketAddr) -> TcpStream {
-    let mut s = TcpStream::connect(addr).await.unwrap();
-    write_payload(
-        &mut s,
-        Payload::Hello(Hello {
-            client_name: "raw".into(),
-        }),
-    )
-    .await
-    .unwrap();
-    let env = timeout(WAIT, read_envelope(&mut s)).await.unwrap().unwrap();
-    assert!(matches!(env.payload, Payload::Welcome(_)));
-    s
-}
-
-async fn expect_error_then_close(s: &mut TcpStream, code: ErrorCode) {
-    let env = timeout(WAIT, read_envelope(s)).await.unwrap().unwrap();
-    assert_eq!(env.payload, Payload::Error(code));
-    let next = timeout(WAIT, read_envelope(s)).await.unwrap();
-    assert!(
-        matches!(next, Err(TransportError::Closed | TransportError::Io(_))),
-        "connection should be closed, got {next:?}"
-    );
+fn id() -> DeviceIdentity {
+    DeviceIdentity::generate().unwrap()
 }
 
 #[tokio::test]
-async fn hello_welcome_and_metrics_stream() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut c = Client::connect(srv.addr, "test").await.unwrap();
+async fn paired_device_gets_welcome_role_and_metrics() {
+    let me = id();
+    let agent = TestAgent::start(fast_config(), &[(&me, Role::Operator)]).await;
+    let mut c = Client::connect(agent.addr, &me, Some(agent.agent_key), "t")
+        .await
+        .unwrap();
     assert_eq!(c.host().hostname, "fake-host");
-
-    // Requests below the minimum are clamped (250 ms), so 3 samples take ~0.5 s+.
+    assert_eq!(c.role(), Role::Operator);
+    assert_eq!(c.agent_key(), agent.agent_key);
     c.subscribe(Duration::from_millis(1)).await.unwrap();
     let mut last = 0;
     for _ in 0..3 {
         let m = timeout(WAIT, c.next_metrics()).await.unwrap().unwrap();
-        assert!(m.timestamp_ms > last, "samples must be fresh");
+        assert!(m.timestamp_ms > last);
         last = m.timestamp_ms;
     }
-    srv.stop().await;
-}
-
-#[tokio::test]
-async fn ping_pong_and_unsubscribe() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = raw_hello(srv.addr).await;
-    write_payload(&mut s, Payload::Ping { nonce: 77 })
-        .await
-        .unwrap();
-    let env = timeout(WAIT, read_envelope(&mut s)).await.unwrap().unwrap();
-    assert_eq!(env.payload, Payload::Pong { nonce: 77 });
-
-    write_payload(&mut s, Payload::Subscribe(Subscribe { interval_ms: 250 }))
-        .await
-        .unwrap();
-    write_payload(&mut s, Payload::Unsubscribe).await.unwrap();
-    write_payload(&mut s, Payload::Ping { nonce: 78 })
-        .await
-        .unwrap();
-    // Possibly one Metrics frame sent before Unsubscribe was processed, then the Pong.
+    c.send(Payload::Ping { nonce: 9 }).await.unwrap();
     loop {
-        let env = timeout(WAIT, read_envelope(&mut s)).await.unwrap().unwrap();
-        match env.payload {
-            Payload::Metrics(_) => {}
+        match c.recv().await.unwrap() {
             Payload::Pong { nonce } => {
-                assert_eq!(nonce, 78);
+                assert_eq!(nonce, 9);
                 break;
             }
+            Payload::Metrics(_) => {}
             other => panic!("unexpected {other:?}"),
         }
     }
-    srv.stop().await;
+    agent.stop().await;
 }
 
 #[tokio::test]
-async fn first_message_must_be_hello() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = TcpStream::connect(srv.addr).await.unwrap();
-    write_payload(&mut s, Payload::Subscribe(Subscribe { interval_ms: 1000 }))
+async fn unpaired_device_is_rejected() {
+    let agent = TestAgent::start(fast_config(), &[]).await;
+    match Client::connect(agent.addr, &id(), None, "intruder").await {
+        Err(ClientError::Rejected(ErrorCode::NotPaired)) => {}
+        Err(e) => panic!("unexpected error {e}"),
+        Ok(_) => panic!("unpaired device must be rejected"),
+    }
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn pinned_key_mismatch_is_detected() {
+    let me = id();
+    let agent = TestAgent::start(fast_config(), &[(&me, Role::Viewer)]).await;
+    let impostor_key = id().public_key();
+    match Client::connect(agent.addr, &me, Some(impostor_key), "t").await {
+        Err(ClientError::AgentKeyMismatch { .. }) => {}
+        Err(e) => panic!("unexpected error {e}"),
+        Ok(_) => panic!("must detect the key mismatch"),
+    }
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn pairing_with_the_right_code_then_connect() {
+    let agent = TestAgent::start(fast_config(), &[]).await;
+    let code = agent.open_window(Role::Admin);
+    let me = id();
+    let (key, role) = Client::pair(agent.addr, &me, &code, "new-laptop")
         .await
         .unwrap();
-    expect_error_then_close(&mut s, ErrorCode::HelloRequired).await;
-    srv.stop().await;
-}
-
-#[tokio::test]
-async fn oversize_length_prefix_is_rejected_before_reading() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = TcpStream::connect(srv.addr).await.unwrap();
-    s.write_all(&[0xFF, 0xFF]).await.unwrap();
-    expect_error_then_close(&mut s, ErrorCode::InvalidFrame).await;
-    srv.stop().await;
-}
-
-#[tokio::test]
-async fn zero_length_frame_is_rejected() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = raw_hello(srv.addr).await;
-    s.write_all(&[0x00, 0x00]).await.unwrap();
-    expect_error_then_close(&mut s, ErrorCode::InvalidFrame).await;
-    srv.stop().await;
-}
-
-#[tokio::test]
-async fn malformed_frame_closes_session() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = raw_hello(srv.addr).await;
-    // Valid prefix, garbage body (unknown variant index).
-    s.write_all(&[0x00, 0x03, 0x00, 0x7F, 0x7F]).await.unwrap();
-    expect_error_then_close(&mut s, ErrorCode::InvalidFrame).await;
-    srv.stop().await;
-}
-
-#[tokio::test]
-async fn non_canonical_frame_closes_session() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = raw_hello(srv.addr).await;
-    // Ping { nonce: 0 } with version 0 encoded as an overlong varint.
-    s.write_all(&[0x00, 0x04, 0x80, 0x00, 0x00, 0x00])
+    assert_eq!(key, agent.agent_key);
+    assert_eq!(role, Role::Admin);
+    // Persisted with name and role; the window is closed (single use).
+    let store = PeerStore::load(&agent.paths.peers()).unwrap();
+    let peer = store.get(&me.public_key()).unwrap();
+    assert_eq!((peer.name.as_str(), peer.role), ("new-laptop", Role::Admin));
+    assert!(!agent.paths.pairing().exists());
+    let c = Client::connect(agent.addr, &me, Some(key), "new-laptop")
         .await
         .unwrap();
-    expect_error_then_close(&mut s, ErrorCode::InvalidFrame).await;
-    srv.stop().await;
+    assert_eq!(c.role(), Role::Admin);
+    agent.stop().await;
 }
 
 #[tokio::test]
-async fn oversize_label_is_rejected() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = TcpStream::connect(srv.addr).await.unwrap();
-    // Hand-built: encode_prefixed does not validate, decode on the agent does.
-    let env = Envelope::new(Payload::Hello(Hello {
-        client_name: "x".repeat(65),
-    }));
-    s.write_all(&encode_prefixed(&env).unwrap()).await.unwrap();
-    expect_error_then_close(&mut s, ErrorCode::InvalidFrame).await;
-    srv.stop().await;
+async fn pairing_code_is_single_use() {
+    let agent = TestAgent::start(fast_config(), &[]).await;
+    let code = agent.open_window(Role::Viewer);
+    Client::pair(agent.addr, &id(), &code, "first")
+        .await
+        .unwrap();
+    match Client::pair(agent.addr, &id(), &code, "second").await {
+        Err(ClientError::Rejected(ErrorCode::PairingClosed)) => {}
+        other => panic!("reusing a code must fail, got {:?}", other.map(|_| ())),
+    }
+    agent.stop().await;
 }
 
 #[tokio::test]
-async fn truncated_frame_does_not_hang_or_crash() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = raw_hello(srv.addr).await;
-    s.write_all(&[0x00, 0x10, 0x01, 0x02]).await.unwrap();
-    s.shutdown().await.unwrap();
-    let next = timeout(WAIT, read_envelope(&mut s)).await.unwrap();
-    assert!(next.is_err());
-    // The server is still healthy.
-    Client::connect(srv.addr, "after").await.unwrap();
-    srv.stop().await;
+async fn pairing_without_window_is_refused() {
+    let agent = TestAgent::start(fast_config(), &[]).await;
+    let code = PairingCode::parse("123456").unwrap();
+    match Client::pair(agent.addr, &id(), &code, "x").await {
+        Err(ClientError::Rejected(ErrorCode::PairingClosed)) => {}
+        other => panic!("expected PairingClosed, got {:?}", other.map(|_| ())),
+    }
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn wrong_code_fails_and_window_closes_after_five_attempts() {
+    let agent = TestAgent::start(fast_config(), &[]).await;
+    let right = agent.open_window(Role::Admin);
+    let wrong = PairingCode::parse(if right.as_str() == "000000" {
+        "111111"
+    } else {
+        "000000"
+    })
+    .unwrap();
+    for attempt in 1..=5 {
+        let r = Client::pair(agent.addr, &id(), &wrong, "attacker").await;
+        // The client detects the wrong agent confirmation itself.
+        assert!(
+            matches!(r, Err(ClientError::Pairing(_))),
+            "attempt {attempt}: {:?}",
+            r.map(|_| ())
+        );
+        // Let the agent notice the abandoned exchange.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+    assert!(
+        !agent.paths.pairing().exists(),
+        "window must close after 5 failures"
+    );
+    match Client::pair(agent.addr, &id(), &right, "late").await {
+        Err(ClientError::Rejected(ErrorCode::PairingClosed)) => {}
+        other => panic!("expected PairingClosed, got {:?}", other.map(|_| ())),
+    }
+    assert_eq!(
+        PeerStore::load(&agent.paths.peers()).unwrap().peers.len(),
+        0
+    );
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn revocation_closes_the_running_session() {
+    let me = id();
+    let agent = TestAgent::start(fast_config(), &[(&me, Role::Viewer)]).await;
+    let mut c = Client::connect(agent.addr, &me, Some(agent.agent_key), "t")
+        .await
+        .unwrap();
+    c.subscribe(Duration::from_millis(250)).await.unwrap();
+    timeout(WAIT, c.next_metrics()).await.unwrap().unwrap();
+    // Revoke as `quasar-agent peers revoke` would (edit the file).
+    tokio::time::sleep(Duration::from_millis(20)).await; // distinct mtime
+    let mut store = PeerStore::load(&agent.paths.peers()).unwrap();
+    store.remove(&me.public_key());
+    store.save(&agent.paths.peers()).unwrap();
+    let end = timeout(WAIT, async {
+        loop {
+            match c.next_metrics().await {
+                Ok(_) => {}
+                Err(e) => return e,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(end, ClientError::Rejected(ErrorCode::NotPaired)),
+        "{end}"
+    );
+    // And it cannot come back.
+    assert!(
+        Client::connect(agent.addr, &me, Some(agent.agent_key), "t")
+            .await
+            .is_err()
+    );
+    agent.stop().await;
 }
 
 #[tokio::test]
 async fn unexpected_messages_are_answered_then_limited() {
+    let me = id();
     let config = ServerConfig {
         max_violations: 2,
         ..fast_config()
     };
-    let srv = TestServer::start(config).await;
-    let mut s = raw_hello(srv.addr).await;
+    let agent = TestAgent::start(config, &[(&me, Role::Viewer)]).await;
+    let mut c = Client::connect(agent.addr, &me, None, "t").await.unwrap();
     let welcome = Payload::Welcome(Welcome {
         host: FakeSource { n: 0 }.host_info(),
+        role: Role::Admin,
     });
     for _ in 0..2 {
-        write_payload(&mut s, welcome.clone()).await.unwrap();
-        let env = timeout(WAIT, read_envelope(&mut s)).await.unwrap().unwrap();
-        assert_eq!(env.payload, Payload::Error(ErrorCode::UnexpectedMessage));
+        c.send(welcome.clone()).await.unwrap();
+        assert_eq!(
+            c.recv().await.unwrap(),
+            Payload::Error(ErrorCode::UnexpectedMessage)
+        );
     }
-    write_payload(&mut s, welcome).await.unwrap();
-    let next = timeout(WAIT, read_envelope(&mut s)).await.unwrap();
-    assert!(next.is_err(), "third violation must close the session");
-    srv.stop().await;
-}
-
-#[tokio::test]
-async fn handshake_timeout() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = TcpStream::connect(srv.addr).await.unwrap();
-    expect_error_then_close(&mut s, ErrorCode::Timeout).await;
-    srv.stop().await;
+    c.send(welcome).await.unwrap();
+    assert!(
+        c.recv().await.is_err(),
+        "third violation must close the session"
+    );
+    agent.stop().await;
 }
 
 #[tokio::test]
 async fn idle_unsubscribed_session_is_closed() {
-    let srv = TestServer::start(fast_config()).await;
-    let mut s = raw_hello(srv.addr).await;
-    expect_error_then_close(&mut s, ErrorCode::Timeout).await;
-    srv.stop().await;
+    let me = id();
+    let agent = TestAgent::start(fast_config(), &[(&me, Role::Viewer)]).await;
+    let mut c = Client::connect(agent.addr, &me, None, "t").await.unwrap();
+    assert_eq!(
+        timeout(WAIT, c.recv()).await.unwrap().unwrap(),
+        Payload::Error(ErrorCode::Timeout)
+    );
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn plaintext_and_silent_clients_are_dropped() {
+    let agent = TestAgent::start(fast_config(), &[]).await;
+    // A v0 plaintext Hello-like frame: not a Noise handshake.
+    let mut s = TcpStream::connect(agent.addr).await.unwrap();
+    s.write_all(&[0x00, 0x03, 0x00, 0x02, 0x00]).await.unwrap();
+    let mut buf = [0u8; 64];
+    let n = timeout(WAIT, s.read(&mut buf)).await.unwrap().unwrap_or(0);
+    // The agent may answer with the Noise reply to a valid-looking `e` or close,
+    // but never with application data; with a 3-byte "key" it must close.
+    assert_eq!(n, 0, "agent must close a plaintext connection");
+    // Silent client: dropped after the handshake timeout.
+    let mut silent = TcpStream::connect(agent.addr).await.unwrap();
+    let n = timeout(WAIT, silent.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap_or(0);
+    assert_eq!(n, 0);
+    agent.stop().await;
 }
 
 #[tokio::test]
 async fn connection_limit() {
+    let me = id();
     let config = ServerConfig {
         max_connections: 1,
         ..fast_config()
     };
-    let srv = TestServer::start(config).await;
-    let mut first = Client::connect(srv.addr, "first").await.unwrap();
+    let agent = TestAgent::start(config, &[(&me, Role::Viewer)]).await;
+    let mut first = Client::connect(agent.addr, &me, None, "first")
+        .await
+        .unwrap();
     first.subscribe(Duration::from_millis(250)).await.unwrap();
-    match Client::connect(srv.addr, "second").await {
-        Err(ClientError::Rejected(ErrorCode::TooManyConnections)) => {}
-        Err(e) => panic!("unexpected error {e}"),
-        Ok(_) => panic!("second connection must be refused"),
-    }
-    srv.stop().await;
+    assert!(
+        Client::connect(agent.addr, &me, None, "second")
+            .await
+            .is_err()
+    );
+    agent.stop().await;
+}
+
+/// Man-in-the-middle proxy that forwards everything but applies `mangle` to
+/// client→agent messages after the 2 client handshake messages.
+async fn mitm_proxy(target: SocketAddr, mangle: fn(usize, Vec<u8>) -> Vec<Vec<u8>>) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (client, _) = l.accept().await.unwrap();
+        let server = TcpStream::connect(target).await.unwrap();
+        let (mut cr, mut cw) = client.into_split();
+        let (mut sr, mut sw) = server.into_split();
+        tokio::spawn(async move {
+            let _ = tokio::io::copy(&mut sr, &mut cw).await;
+        });
+        let mut index = 0usize;
+        loop {
+            let mut len = [0u8; 2];
+            if cr.read_exact(&mut len).await.is_err() {
+                break;
+            }
+            let mut body = vec![0u8; usize::from(u16::from_be_bytes(len))];
+            if cr.read_exact(&mut body).await.is_err() {
+                break;
+            }
+            let mut msg = len.to_vec();
+            msg.extend_from_slice(&body);
+            let out = if index < 2 {
+                vec![msg]
+            } else {
+                mangle(index - 2, msg)
+            };
+            index += 1;
+            for m in out {
+                if sw.write_all(&m).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    addr
+}
+
+async fn expect_session_killed(proxy: SocketAddr, me: &DeviceIdentity) {
+    // Hello passes (message 0); the mangled message comes next.
+    let mut c = Client::connect(proxy, me, None, "t").await.unwrap();
+    c.send(Payload::Ping { nonce: 1 }).await.unwrap();
+    let r = timeout(WAIT, async {
+        loop {
+            match c.recv().await {
+                Ok(Payload::Pong { nonce: 1 }) => {} // the original went through
+                Ok(Payload::Error(ErrorCode::InvalidFrame)) | Err(_) => return true,
+                Ok(other) => panic!("unexpected {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(r);
 }
 
 #[tokio::test]
-async fn refuses_non_loopback_addresses() {
-    for addr in ["0.0.0.0:0", "[::]:0"] {
-        let r = server::bind(addr.parse().unwrap()).await;
-        assert!(matches!(r, Err(ServerError::NotLoopback(_))), "{addr}");
-    }
+async fn replayed_message_kills_the_session() {
+    let me = id();
+    let agent = TestAgent::start(fast_config(), &[(&me, Role::Viewer)]).await;
+    // Duplicate the first post-Hello message (the Ping).
+    let proxy = mitm_proxy(agent.addr, |i, m| {
+        if i == 1 { vec![m.clone(), m] } else { vec![m] }
+    })
+    .await;
+    expect_session_killed(proxy, &me).await;
+    agent.stop().await;
 }
 
-#[test]
-fn len_prefix_is_two_bytes() {
-    // Wire-format guard: changing the prefix size is a protocol break.
-    assert_eq!(LEN_PREFIX, 2);
+#[tokio::test]
+async fn tampered_message_kills_the_session() {
+    let me = id();
+    let agent = TestAgent::start(fast_config(), &[(&me, Role::Viewer)]).await;
+    let proxy = mitm_proxy(agent.addr, |i, mut m| {
+        if i == 1 {
+            let last = m.len() - 1;
+            m[last] ^= 0x01; // flip one bit of the AEAD tag
+        }
+        vec![m]
+    })
+    .await;
+    expect_session_killed(proxy, &me).await;
+    agent.stop().await;
 }

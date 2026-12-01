@@ -3,21 +3,26 @@
 - **Versione corrente**: **v0, instabile**: nessuna garanzia di compatibilità finché non
   viene marcata v1 (dopo v1 i breaking change richiedono l'approvazione del proprietario, BRIEF §1).
 - Implementazione: `crates/core/src/protocol.rs`, `crates/core/src/metrics.rs`
-- Decisioni: [ADR-0007](adr/0007-frame-codec.md) (codec), [ADR-0008](adr/0008-transport-framing-and-loopback.md) (trasporto)
+- Decisioni: [ADR-0007](adr/0007-frame-codec.md) (codec), [ADR-0008](adr/0008-transport-framing-and-loopback.md) (framing), [ADR-0011](adr/0011-secure-channel-and-pairing.md) (canale sicuro e pairing)
 
 ## 1. Trasporto
 
-- TCP. Ogni frame è preceduto dalla sua lunghezza come `u16` big-endian:
+- TCP, porta di default **7878**. Ogni messaggio è preceduto dalla sua lunghezza (`u16` big-endian):
 
   ```text
-  +--------+--------+=========================+
-  | len hi | len lo |  Envelope (postcard)    |   1 ≤ len ≤ 16 384
-  +--------+--------+=========================+
+  +--------+--------+==========================+
+  | len hi | len lo |  messaggio Noise         |   1 ≤ len ≤ 16 400
+  +--------+--------+==========================+
   ```
 
-- Un prefisso `0` o maggiore di 16 384 chiude la sessione **prima** che il corpo venga letto.
-- **Fino a M3 l'agent ascolta solo su loopback** (default `127.0.0.1:7878`, porta provvisoria).
-  In M3 lo stesso framing trasporterà i messaggi del canale cifrato.
+- **Handshake Noise `XX_25519_ChaChaPoly_BLAKE2s`** (tre messaggi, ≤ 1024 B ciascuno),
+  unica suite ammessa: niente negoziazione, niente downgrade. Al termine ciascuno conosce la
+  **chiave statica X25519** dell'altro (la sua identità) e l'hash dell'handshake.
+- Dopo l'handshake ogni messaggio Noise contiene **un frame** (§2) cifrato con ChaCha20-Poly1305
+  (tag di 16 B). Il nonce è implicito e strettamente crescente per direzione, quindi un messaggio
+  ripetuto, perso, riordinato o alterato fa fallire la decifratura e **chiude la sessione**.
+- L'agent accetta connessioni **solo da indirizzi privati** (RFC 1918, link-local, loopback,
+  ULA). Il traffico in chiaro di M1 non esiste più.
 
 ## 2. Frame
 
@@ -44,48 +49,76 @@ Regole di decodifica, applicate nell'ordine (`protocol::decode`):
 | 0 | `Ping` | `nonce: u64` | entrambe |
 | 1 | `Pong` | `nonce: u64` | entrambe |
 | 2 | `Hello` | `client_name: String` (≤ 64 B) | client → agent |
-| 3 | `Welcome` | `host: HostInfo` | agent → client |
+| 3 | `Welcome` | `host: HostInfo`, `role: Role` | agent → client |
 | 4 | `Subscribe` | `interval_ms: u32` | client → agent |
 | 5 | `Unsubscribe` | — | client → agent |
 | 6 | `Metrics` | `MetricsSnapshot` | agent → client |
 | 7 | `Error` | `ErrorCode` | entrambe |
+| 8 | `PairStart` | `client_name`, `spake2: bytes` (≤ 64 B) | client → agent |
+| 9 | `PairReply` | `spake2: bytes`, `confirm: [u8; 32]` | agent → client |
+| 10 | `PairFinish` | `confirm: [u8; 32]` | client → agent |
+| 11 | `Paired` | `role: Role` | agent → client |
+
+`Role`: `Viewer` (0), `Operator` (1), `Admin` (2).
 
 `ErrorCode`: `HelloRequired` (0), `UnexpectedMessage` (1), `InvalidFrame` (2),
-`TooManyConnections` (3), `Timeout` (4).
+`TooManyConnections` (3), `Timeout` (4), `NotPaired` (5), `PairingClosed` (6),
+`PairingFailed` (7), `Forbidden` (8).
 
-### Flusso di sessione
+### Dopo l'handshake
 
 ```mermaid
 sequenceDiagram
   participant C as Client
   participant A as Agent
-  C->>A: Hello { client_name }
-  A-->>C: Welcome { host }
-  C->>A: Subscribe { interval_ms }
-  A-->>C: Metrics (subito, se esiste già un campione)
-  loop ogni intervallo effettivo
-    A-->>C: Metrics
+  Note over C,A: Noise XX completato: A conosce la chiave statica di C
+  alt C è associato
+    C->>A: Hello { client_name }
+    A-->>C: Welcome { host, role }
+    C->>A: Subscribe { interval_ms }
+    loop ogni intervallo
+      A-->>C: Metrics
+    end
+  else C non è associato e c'è una finestra di pairing aperta
+    C->>A: PairStart { client_name, spake2_A }
+    A-->>C: PairReply { spake2_B, confirm_A }
+    C->>A: PairFinish { confirm_C }
+    A-->>C: Paired { role }
+    Note over C: C si riconnette (ora associato)
+  else C non è associato e invia altro
+    A-->>C: Error(NotPaired) e chiusura
   end
-  C->>A: Ping { nonce }
-  A-->>C: Pong { nonce }
-  C->>A: Unsubscribe
 ```
+
+`confirm_X = HMAC-SHA256(K, "quasar/v0/pair/agent" | "quasar/v0/pair/client" ‖ h)`, con `K`
+chiave SPAKE2 (identità A/B = chiavi statiche di client e agent) e `h` hash dell'handshake Noise.
 
 Regole dell'agent:
 
 | Situazione | Reazione |
 |---|---|
-| Primo frame diverso da `Hello` | `Error(HelloRequired)` e chiusura |
-| Nessun `Hello` entro 5 s | `Error(Timeout)` e chiusura |
-| Frame non valido (qualsiasi regola del §2 o del prefisso) | `Error(InvalidFrame)` e chiusura |
-| Messaggio valido ma fuori posto (`Hello` ripetuto, `Welcome`, `Metrics`) | `Error(UnexpectedMessage)`; dopo 8 volte, chiusura |
+| Indirizzo del peer non privato | connessione chiusa senza risposta |
+| Handshake Noise fallito o non completato in 5 s | connessione chiusa |
+| Peer non associato, primo messaggio diverso da `PairStart` | `Error(NotPaired)` e chiusura |
+| `PairStart` senza finestra di pairing attiva | `Error(PairingClosed)` e chiusura |
+| Codice errato / conferma non valida | `Error(PairingFailed)`; dopo 5 fallimenti la finestra si chiude |
+| Pairing riuscito | `Paired`; la finestra si chiude (codice monouso) |
+| Peer associato, primo messaggio diverso da `Hello` | `Error(HelloRequired)` e chiusura |
+| Frame non valido, decifratura fallita, replay | `Error(InvalidFrame)` (se possibile) e chiusura |
+| Messaggio valido ma fuori posto | `Error(UnexpectedMessage)`; dopo 8 volte, chiusura |
+| Ruolo insufficiente | `Error(Forbidden)` |
+| Dispositivo revocato durante la sessione | `Error(NotPaired)` e chiusura |
 | Sessione non sottoscritta e silenziosa per 120 s | `Error(Timeout)` e chiusura |
-| Limite di connessioni raggiunto | `Error(TooManyConnections)` e chiusura |
-| `Error` ricevuto dal client | chiusura |
+| Limite di connessioni raggiunto | connessione chiusa |
 
 **Intervallo effettivo** = `max(clamp(interval_ms, 250, 60 000), intervallo di campionamento)`.
-L'agent campiona a intervalli fissi (default 1 s) e invia l'ultimo campione appena l'intervallo
-del client è trascorso.
+
+## Discovery
+
+Gli agent si annunciano via mDNS/DNS-SD come `_quasar._tcp.local.`, con TXT `v=<versione>` e
+`id=<16 cifre esadecimali della fingerprint>`. I client trattano l'annuncio come un **suggerimento
+non fidato**: validano il TXT, tengono solo indirizzi privati e verificano l'identità
+nell'handshake (chiave pinnata) o con il pairing. In alternativa, aggiunta manuale `ip:porta`.
 
 ## 4. Modelli e limiti
 
@@ -107,8 +140,8 @@ differenze tra due campioni consecutivi.
 
 Uno snapshot con tutti i campi al limite occupa meno di 16 384 byte (verificato da un test).
 
-Esempio di codifica: `Envelope { version: 0, payload: Ping { nonce: 0 } }` → `00 00 00`;
-sul flusso → `00 03 00 00 00`.
+Esempio di codifica (frame in chiaro, prima della cifratura): `Envelope { version: 0, payload:
+Ping { nonce: 0 } }` → `00 00 00`.
 
 ## 5. Versioning e compatibilità
 

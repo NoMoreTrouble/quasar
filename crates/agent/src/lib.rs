@@ -2,9 +2,8 @@
 //! client and transport live in `quasar-net` and are re-exported here. The
 //! `quasar-agent` binary is a thin CLI over these modules.
 //!
-//! **Milestone 1 security posture**: there is no encrypted channel yet (it
-//! arrives in Milestone 3), so the server refuses to listen on anything but
-//! a loopback address. See `docs/adr/0008-transport-framing-and-loopback.md`.
+//! Every session runs over Noise XX with mutual authentication; only paired
+//! devices get data, and only from LAN addresses (ADR-0011).
 #![forbid(unsafe_code)]
 
 pub mod collector;
