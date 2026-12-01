@@ -22,7 +22,7 @@ _Ultimo aggiornamento: 2026-12-02 · Branch: `m5/android`_
 | M2 | App desktop, motore di layout, temi | ✅ integrata (PR #11) |
 | M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | ✅ integrata (PR #12) |
 | M4 | Docker | ✅ integrata (PR #19) |
-| M5 | Android | 🟡 in corso: app avviata, pairing e dashboard verificati su telefono reale |
+| M5 | Android | 🟡 PR aperta; verificata su telefono reale |
 | M6 | Firmware ESP32 | ⚪ |
 | M7 | Designer + OTA firmata | ⚪ |
 | M8 | Hardening e release | ⚪ |
@@ -148,12 +148,12 @@ QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # c
 | UI: safe area, modalità touch, barra compatta, dialoghi su schermi stretti, snapshot telefono | ✅ |
 | Pairing e dashboard dal telefono verso l'agent sul PC | ✅ verificato (2026-12-02) |
 | Job CI con doppia build e confronto hash | ✅ scritto; ⏳ mai eseguito |
-| Vista Container su telefono, rotazione, tastiera, discovery mDNS automatica | ⏳ da verificare |
+| Vista Container su telefono, rotazione, tastiera, discovery mDNS automatica | ✅ verificato (2026-12-02) |
 
 ## Prossimi passi
 
-1. Integrare la PR #20 (snow 0.10.3, RUSTSEC-2026-0626).
-2. Completare la M5: verifiche rimaste su telefono, issue e PR della milestone.
+1. Integrare la PR della M5 quando la CI è verde (primo giro del job Android).
+2. M6, firmware ESP32.
 
 ## Domande aperte per il proprietario
 

@@ -31,6 +31,8 @@ const DOC_SCREENSHOTS: &[&str] = &[
     "dark-480x320",
     "dark-1080x1920",
     "containers-view-1280x720",
+    "phone-landscape-2400x1080",
+    "phone-portrait-pairing-1080x2400",
 ];
 
 fn main() -> Result<()> {
@@ -101,6 +103,7 @@ fn deny(required: bool) -> Result<()> {
 fn screenshots() -> Result<()> {
     cargo(&["test", "-p", "quasar-ui", "--test", "snapshots"])?;
     cargo(&["test", "-p", "quasar-ui", "--test", "containers_view"])?;
+    cargo(&["test", "-p", "quasar-ui", "--test", "phone_window"])?;
     let root = workspace_root();
     let src = root.join("target/tmp/screenshots");
     let dst = root.join("docs/img");
