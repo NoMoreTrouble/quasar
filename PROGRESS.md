@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-12-01 · Branch: `m4/docker` (in coda alla PR #12 di M3)_
+_Ultimo aggiornamento: 2026-12-02 · Branch: `m5/android`_
 
 ## Decisioni del proprietario
 
@@ -20,9 +20,9 @@ _Ultimo aggiornamento: 2026-12-01 · Branch: `m4/docker` (in coda alla PR #12 di
 | M0 | Fondamenta + spike ESP32 | ✅ su `main`, CI verde (CI, Security, CodeQL, Scorecard) |
 | M1 | Core + Agent (metriche, protocollo v0, CLI di debug) | ✅ integrata (PR #1) |
 | M2 | App desktop, motore di layout, temi | ✅ integrata (PR #11) |
-| M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | 🟡 PR #12, CI in corso |
-| M4 | Docker | 🟡 **completata in locale** (issue #13–#18) |
-| M5 | Android | ⚪ |
+| M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | ✅ integrata (PR #12) |
+| M4 | Docker | ✅ integrata (PR #19) |
+| M5 | Android | 🟡 in corso: app avviata, pairing e dashboard verificati su telefono reale |
 | M6 | Firmware ESP32 | ⚪ |
 | M7 | Designer + OTA firmata | ⚪ |
 | M8 | Hardening e release | ⚪ |
@@ -137,11 +137,23 @@ tail -f ~/.local/share/quasar/audit.log            # una riga JSON per azione
 QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # contro Docker reale
 ```
 
+## M5: dettaglio
+
+| Attività | Stato |
+|---|---|
+| `quasar-app`: logica client condivisa da desktop e Android | ✅ |
+| `quasar-android`: NativeActivity + helper Java, logcat, multicast lock ([ADR-0013](docs/adr/0013-android-app.md)) | ✅ |
+| Identità sigillata da chiave AES-GCM del Keystore (StrongBox sul telefono di prova) | ✅ verificato su dispositivo |
+| `cargo xtask android`: build senza Gradle, zip deterministico, zipalign 16 KB, apksigner | ✅ |
+| UI: safe area, modalità touch, barra compatta, dialoghi su schermi stretti, snapshot telefono | ✅ |
+| Pairing e dashboard dal telefono verso l'agent sul PC | ✅ verificato (2026-12-02) |
+| Job CI con doppia build e confronto hash | ✅ scritto; ⏳ mai eseguito |
+| Vista Container su telefono, rotazione, tastiera, discovery mDNS automatica | ⏳ da verificare |
+
 ## Prossimi passi
 
-1. Integrare la PR #12 (M3) e poi quella della M4.
-2. **M5, Android**: app Slint landscape-first (backend `android-activity`), build riproducibile e
-   firmata, pairing e dashboard; identità nell'Android Keystore.
+1. Integrare la PR #20 (snow 0.10.3, RUSTSEC-2026-0626).
+2. Completare la M5: verifiche rimaste su telefono, issue e PR della milestone.
 
 ## Domande aperte per il proprietario
 

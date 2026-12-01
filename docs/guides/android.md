@@ -60,8 +60,18 @@ telefono, non per distribuire l'app.
    ```
 
    In alternativa `cargo install --path crates/agent --locked` lo installa in `~/.cargo/bin`, e da
-   lì basta `quasar-agent run`. Se hai un firewall attivo, apri `7878/tcp` (sessioni) e
-   `5353/udp` (mDNS).
+   lì basta `quasar-agent run`.
+
+   Se hai un firewall, apri `7878/tcp` (sessioni) e `5353/udp` (mDNS) **solo per la LAN**. Controlla
+   prima quale firewall è attivo (`systemctl is-active ufw firewalld nftables`). Per esempio con ufw:
+
+   ```sh
+   sudo ufw allow from 192.168.0.0/24 to any port 7878 proto tcp comment 'Quasar agent'
+   sudo ufw allow from 192.168.0.0/24 to any port 5353 proto udp comment 'mDNS'
+   ```
+
+   Sintomo tipico del firewall: il telefono risponde al ping ma l'app dice "Agent unreachable".
+   Per verificarlo: `adb shell "toybox nc -w 3 -z <IP-del-PC> 7878 && echo aperta"`.
 2. Nell'app: **+ Agent** (in verticale si trova nel menu **⋯**), scegli l'agent trovato in LAN o
    scrivi `IP:7878`, poi inserisci il codice.
 3. Telefono e PC devono essere sulla stessa rete Wi-Fi/LAN, con il telefono non in modalità aereo.
