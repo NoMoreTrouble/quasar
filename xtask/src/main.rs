@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout)] // this is a CLI tool: printing is its job
 
+mod android;
+
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -29,6 +31,8 @@ const DOC_SCREENSHOTS: &[&str] = &[
     "dark-480x320",
     "dark-1080x1920",
     "containers-view-1280x720",
+    "phone-landscape-2400x1080",
+    "phone-portrait-pairing-1080x2400",
 ];
 
 fn main() -> Result<()> {
@@ -53,8 +57,12 @@ fn main() -> Result<()> {
             "--",
             "-max_total_time=60",
         ]),
+        Some("android") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            android::run(&workspace_root(), &args)
+        }
         _ => {
-            print!("{HELP}");
+            print!("{HELP}{}", android::HELP);
             Ok(())
         }
     }
@@ -95,7 +103,8 @@ fn deny(required: bool) -> Result<()> {
 fn screenshots() -> Result<()> {
     cargo(&["test", "-p", "quasar-ui", "--test", "snapshots"])?;
     cargo(&["test", "-p", "quasar-ui", "--test", "containers_view"])?;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    cargo(&["test", "-p", "quasar-ui", "--test", "phone_window"])?;
+    let root = workspace_root();
     let src = root.join("target/tmp/screenshots");
     let dst = root.join("docs/img");
     std::fs::create_dir_all(&dst)?;
@@ -106,6 +115,11 @@ fn screenshots() -> Result<()> {
         println!("xtask: docs/img/{file}");
     }
     Ok(())
+}
+
+fn workspace_root() -> std::path::PathBuf {
+    let xtask = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    xtask.parent().unwrap_or(xtask).to_path_buf()
 }
 
 fn cargo(args: &[&str]) -> Result<()> {

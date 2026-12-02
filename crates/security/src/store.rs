@@ -108,6 +108,77 @@ pub fn load_or_create_identity(path: &Path) -> Result<DeviceIdentity, StoreError
     Ok(id)
 }
 
+/// Encrypts small secrets with a key the app cannot read, such as an Android
+/// Keystore key (ADR-0013). Implementations must authenticate the data: a
+/// tampered blob has to fail in [`Sealer::open`].
+pub trait Sealer {
+    /// Encrypts `plain`.
+    ///
+    /// # Errors
+    /// The platform refused or failed the operation.
+    fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String>;
+    /// Decrypts what [`Sealer::seal`] produced.
+    ///
+    /// # Errors
+    /// The key is gone, or the data was altered or is not ours.
+    fn open(&self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String>;
+}
+
+/// How [`load_or_create_sealed_identity`] obtained the identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SealedOrigin {
+    /// Unsealed from the existing file.
+    Existing,
+    /// First run: a new identity was created and sealed.
+    Created,
+    /// The existing file could not be unsealed (reason inside): it was kept
+    /// aside as `*.unreadable` and a new identity was created, so the device
+    /// must be paired again.
+    Replaced(String),
+}
+
+/// Loads the identity sealed in `path`, or creates, seals and saves a new one.
+/// The plaintext key never touches the disk.
+///
+/// # Errors
+/// File system errors, sealing a new identity failed, or no randomness.
+pub fn load_or_create_sealed_identity(
+    path: &Path,
+    sealer: &dyn Sealer,
+) -> Result<(DeviceIdentity, SealedOrigin), StoreError> {
+    let mut origin = SealedOrigin::Created;
+    if let Some(sealed) = read_limited(path, "sealed identity")? {
+        match sealer
+            .open(&sealed)
+            .and_then(|plain| identity_from_bytes(&plain))
+        {
+            Ok(id) => return Ok((id, SealedOrigin::Existing)),
+            Err(why) => {
+                std::fs::rename(path, path.with_extension("unreadable"))?;
+                origin = SealedOrigin::Replaced(why);
+            }
+        }
+    }
+    let id = DeviceIdentity::generate().map_err(StoreError::Rng)?;
+    let blob = sealer
+        .seal(id.secret_bytes().as_ref())
+        .map_err(|why| StoreError::Invalid {
+            what: "sealed identity",
+            why: format!("cannot seal: {why}"),
+        })?;
+    write_private(path, &blob)?;
+    Ok((id, origin))
+}
+
+fn identity_from_bytes(bytes: &[u8]) -> Result<DeviceIdentity, String> {
+    let secret: Zeroizing<[u8; 32]> = Zeroizing::new(
+        bytes
+            .try_into()
+            .map_err(|_| "unsealed key is not 32 bytes".to_owned())?,
+    );
+    Ok(DeviceIdentity::from_secret_bytes(&secret))
+}
+
 mod hex_key {
     use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
 
@@ -450,5 +521,72 @@ mod tests {
         };
         far.save(&path).unwrap();
         assert!(PairingWindow::load_active(&path).is_none());
+    }
+
+    /// Test sealer: XOR with a key byte plus a one-byte checksum, so that
+    /// tampering and a "lost key" (different key byte) are detected.
+    struct XorSealer(u8);
+
+    impl Sealer for XorSealer {
+        fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
+            let mut out: Vec<u8> = plain.iter().map(|b| b ^ self.0).collect();
+            out.push(plain.iter().fold(self.0, |a, b| a.wrapping_add(*b)));
+            Ok(out)
+        }
+        fn open(&self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+            let (body, sum) = sealed.split_at(sealed.len().checked_sub(1).ok_or("empty")?);
+            let plain: Vec<u8> = body.iter().map(|b| b ^ self.0).collect();
+            if plain.iter().fold(self.0, |a, b| a.wrapping_add(*b)) != sum[0] {
+                return Err("authentication failed".into());
+            }
+            Ok(Zeroizing::new(plain))
+        }
+    }
+
+    #[test]
+    fn sealed_identity_is_created_once_and_never_stored_in_clear() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.sealed");
+        let (a, o1) = load_or_create_sealed_identity(&path, &XorSealer(0x5a)).unwrap();
+        let (b, o2) = load_or_create_sealed_identity(&path, &XorSealer(0x5a)).unwrap();
+        assert_eq!((o1, o2), (SealedOrigin::Created, SealedOrigin::Existing));
+        assert_eq!(a.public_key(), b.public_key());
+        let on_disk = std::fs::read(&path).unwrap();
+        assert_ne!(&on_disk[..32], a.secret_bytes().as_ref());
+    }
+
+    #[test]
+    fn unreadable_sealed_identity_is_replaced_and_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.sealed");
+        let (a, _) = load_or_create_sealed_identity(&path, &XorSealer(1)).unwrap();
+        // The Keystore key is gone: a different key cannot open the file.
+        let (b, origin) = load_or_create_sealed_identity(&path, &XorSealer(2)).unwrap();
+        assert!(matches!(origin, SealedOrigin::Replaced(_)));
+        assert_ne!(a.public_key(), b.public_key());
+        assert!(path.with_extension("unreadable").exists());
+        // Tampering is detected the same way.
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[0] ^= 0xff;
+        std::fs::write(&path, bytes).unwrap();
+        let (_, origin) = load_or_create_sealed_identity(&path, &XorSealer(2)).unwrap();
+        assert!(matches!(origin, SealedOrigin::Replaced(_)));
+    }
+
+    #[test]
+    fn sealing_failure_is_an_error_and_writes_nothing() {
+        struct Broken;
+        impl Sealer for Broken {
+            fn seal(&self, _: &[u8]) -> Result<Vec<u8>, String> {
+                Err("keystore unavailable".into())
+            }
+            fn open(&self, _: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+                Err("keystore unavailable".into())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.sealed");
+        assert!(load_or_create_sealed_identity(&path, &Broken).is_err());
+        assert!(!path.exists());
     }
 }

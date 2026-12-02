@@ -70,7 +70,7 @@ impl Prefs {
 
 /// Paths of the configuration files.
 #[derive(Debug, Clone)]
-pub(crate) struct ConfigDir {
+pub struct ConfigDir {
     root: PathBuf,
 }
 
@@ -135,18 +135,18 @@ pub(crate) fn to_ron<T: Serialize>(value: &T) -> Result<String, ron::Error> {
 
 impl ConfigDir {
     /// Uses `root` as configuration directory.
-    pub(crate) fn new(root: PathBuf) -> Self {
+    pub fn new(root: PathBuf) -> Self {
         Self { root }
     }
 
     /// The platform default (`~/.config/quasar`, `%APPDATA%\quasar\Quasar\config`, …).
-    pub(crate) fn platform() -> Option<Self> {
+    pub fn platform() -> Option<Self> {
         directories::ProjectDirs::from("dev", "quasar", "Quasar")
             .map(|d| Self::new(d.config_dir().to_path_buf()))
     }
 
     /// The configuration directory.
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 

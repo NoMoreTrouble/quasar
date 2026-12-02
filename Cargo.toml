@@ -6,7 +6,9 @@ members = [
   "crates/net",
   "crates/agent",
   "crates/ui",
+  "crates/app",
   "crates/app-desktop",
+  "crates/app-android",
   "xtask",
 ]
 # The ESP32 firmware targets Xtensa with its own toolchain: it lives in a
@@ -27,6 +29,7 @@ quasar-core = { path = "crates/core", default-features = false }
 quasar-security = { path = "crates/security" }
 quasar-net = { path = "crates/net" }
 quasar-ui = { path = "crates/ui" }
+quasar-app = { path = "crates/app" }
 
 serde = { version = "1.0.228", default-features = false, features = ["derive", "alloc"] }
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }

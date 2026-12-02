@@ -1,0 +1,48 @@
+[package]
+name = "quasar-android"
+description = "Quasar Android app: NativeActivity entry point, Android Keystore identity, logcat"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "quasar"
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+quasar-app.workspace = true
+quasar-security.workspace = true
+slint = { workspace = true, features = ["backend-android-activity-06"] }
+zeroize.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+jni = "0.22"
+ndk-sys = "0.6"
+
+[lints.rust]
+# `android_main` must be exported with `#[unsafe(no_mangle)]` and the JNI
+# bridge needs a few documented `unsafe` blocks: deny (not forbid) so that
+# those two spots alone can opt out.
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Selected pedantic lints that are noisy without adding safety value.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+# Robustness rules for production code (tests are exempted via clippy.toml).
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"

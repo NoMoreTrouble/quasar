@@ -1,4 +1,4 @@
-//! Network thread of the desktop app: one encrypted session at a time with
+//! Network thread of the app: one encrypted session at a time with
 //! the selected agent (metrics, containers, actions, logs), pairing and LAN
 //! discovery. Talks to the UI thread through [`Event`]s and receives
 //! [`Command`]s on an mpsc channel.
@@ -58,20 +58,21 @@ pub(crate) enum Event {
 /// Delivers an event to the UI; `false` when the UI is gone.
 pub(crate) type Deliver = Arc<dyn Fn(Event) -> bool + Send + Sync>;
 
-/// Name this device gives itself.
-pub(crate) fn device_name() -> String {
-    std::env::var("HOSTNAME")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .map_or_else(|| "quasar-desktop".to_owned(), |h| format!("{h} (desktop)"))
+/// Name this device announces to agents (set once by [`spawn`]).
+static DEVICE_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn device_name() -> &'static str {
+    DEVICE_NAME.get().map_or("quasar", String::as_str)
 }
 
 /// Spawns the network thread.
 pub(crate) fn spawn(
     deliver: Deliver,
     identity: Arc<DeviceIdentity>,
+    name: String,
     cmd_rx: mpsc::UnboundedReceiver<Command>,
 ) -> std::io::Result<()> {
+    let _ = DEVICE_NAME.set(name);
     std::thread::Builder::new()
         .name("quasar-net".into())
         .spawn(move || {
@@ -174,9 +175,9 @@ fn side_command(cmd: Command, deliver: &Deliver, identity: &Arc<DeviceIdentity>)
             let deliver = Arc::clone(deliver);
             let identity = Arc::clone(identity);
             tokio::spawn(async move {
-                let event = match Client::pair(addr, &identity, &code, &device_name()).await {
+                let event = match Client::pair(addr, &identity, &code, device_name()).await {
                     Ok((key, role)) => {
-                        let name = match Client::connect(addr, &identity, Some(key), &device_name())
+                        let name = match Client::connect(addr, &identity, Some(key), device_name())
                             .await
                         {
                             Ok(c) => c.host().hostname.clone(),
@@ -239,7 +240,7 @@ async fn session(
     cmd_rx: &mut mpsc::UnboundedReceiver<Command>,
 ) -> End {
     let pinned = PublicKey::from_hex(&host.key);
-    let client = match Client::connect(host.addr, identity, pinned, &device_name()).await {
+    let client = match Client::connect(host.addr, identity, pinned, device_name()).await {
         Ok(c) => c,
         Err(e) => return End::Failed(e),
     };
