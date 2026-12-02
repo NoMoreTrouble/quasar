@@ -283,22 +283,29 @@ fn build_native(root: &Path, tools: &Tools, opts: &Options) -> Result<PathBuf> {
     let env_triple = triple.replace('-', "_");
     let upper = env_triple.to_uppercase();
 
-    // Reproducibility: no absolute paths in the binary. Target-specific
-    // flags only, so host build scripts keep their cache.
+    // Reproducibility: no absolute paths in the binary. The flags go through
+    // CARGO_ENCODED_RUSTFLAGS, appended to any RUSTFLAGS already set (CI sets
+    // `-D warnings`): a plain RUSTFLAGS would silently override the
+    // target-specific CARGO_TARGET_*_RUSTFLAGS. With `--target`, these flags
+    // apply only to Android artifacts, not to host build scripts; the 0x1f
+    // separator also allows paths with spaces.
     let home = env_path("CARGO_HOME")
         .or_else(|| env_path("HOME").map(|h| h.join(".cargo")))
         .unwrap_or_default();
-    // Space-separated `*_RUSTFLAGS` cannot carry paths with spaces.
-    ensure!(
-        !root.to_string_lossy().contains(' ') && !home.to_string_lossy().contains(' '),
-        "the repository and CARGO_HOME paths must not contain spaces"
-    );
-    let rustflags = [
+    let mut flags: Vec<String> = match std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+        Ok(enc) if !enc.is_empty() => enc.split('\x1f').map(str::to_owned).collect(),
+        _ => std::env::var("RUSTFLAGS")
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect(),
+    };
+    flags.extend([
         format!("--remap-path-prefix={}=/quasar", root.display()),
         format!("--remap-path-prefix={}=/cargo", home.display()),
         "-Clink-arg=-Wl,-z,max-page-size=16384".to_owned(),
-    ]
-    .join(" ");
+    ]);
+    let encoded_rustflags = flags.join("\x1f");
 
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
@@ -315,7 +322,8 @@ fn build_native(root: &Path, tools: &Tools, opts: &Options) -> Result<PathBuf> {
         .env(format!("CXX_{env_triple}"), &clangxx)
         .env(format!("AR_{env_triple}"), &ar)
         .env(format!("CARGO_TARGET_{upper}_LINKER"), &clang)
-        .env(format!("CARGO_TARGET_{upper}_RUSTFLAGS"), rustflags)
+        .env_remove("RUSTFLAGS")
+        .env("CARGO_ENCODED_RUSTFLAGS", encoded_rustflags)
         .env("SOURCE_DATE_EPOCH", source_date_epoch(root));
     if opts.release {
         cmd.arg("--release");
