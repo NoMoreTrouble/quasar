@@ -166,21 +166,48 @@ fn main() -> Result<()> {
     log_heap("boot");
 
     // The software renderer needs more stack than the ESP-IDF main task has
-    // (a full 800×480 frame overflowed 20 KB): run the UI in its own thread.
-    std::thread::Builder::new()
-        .name("ui".into())
-        .stack_size(UI_STACK)
-        .spawn(run)?
-        .join()
-        .map_err(|_| anyhow!("UI thread panicked"))?
-}
-
-const UI_STACK: usize = 64 * 1024;
-
-fn run() -> Result<()> {
-    let p = Peripherals::take()?;
+    // (a full 800×480 frame overflowed 20 KB): run the UI in its own thread,
+    // with the stack in PSRAM to save internal RAM. That is safe only because
+    // the UI thread never freezes the cache: ESP-IDF asserts on any flash
+    // access (even a partition lookup) from a task whose stack is in PSRAM.
+    // NVS is opened below, Wi-Fi init runs in the network thread, whose
+    // stack stays internal.
+    // Anything that touches flash freezes the cache: do it here, on the
+    // internal-RAM main task, before the UI thread starts.
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
+
+    #[cfg(not(board = "qemu"))]
+    ui_stack_in_psram()?;
+    let ui = std::thread::Builder::new()
+        .name("ui".into())
+        .stack_size(UI_STACK)
+        .spawn(move || run(sysloop, nvs))?;
+    // Back to the defaults (internal RAM) for anything else spawned here.
+    esp_idf_svc::hal::task::thread::ThreadSpawnConfiguration::default().set()?;
+    ui.join().map_err(|_| anyhow!("UI thread panicked"))?
+}
+
+/// Measured on board: ≈ 49 KB used at peak (full 800×480 frames).
+const UI_STACK: usize = 64 * 1024;
+/// Internal RAM: the network thread does flash writes (NVS, Wi-Fi init).
+const NET_STACK: usize = 20 * 1024;
+
+#[cfg(not(board = "qemu"))]
+fn ui_stack_in_psram() -> Result<()> {
+    use esp_idf_svc::hal::task::thread::{MallocCap, ThreadSpawnConfiguration};
+    ThreadSpawnConfiguration {
+        name: Some(c"ui"),
+        stack_size: UI_STACK,
+        stack_alloc_caps: MallocCap::Spiram | MallocCap::Cap8bit,
+        ..Default::default()
+    }
+    .set()?;
+    Ok(())
+}
+
+fn run(sysloop: EspSystemEventLoop, nvs: EspDefaultNvsPartition) -> Result<()> {
+    let p = Peripherals::take()?;
 
     // --- Display: VIEWE 800×480 RGB, frame buffer in PSRAM. ---
     #[cfg(board = "viewe")]
@@ -278,7 +305,8 @@ fn run() -> Result<()> {
         move || network_qemu(mac, sysloop)
     };
     std::thread::Builder::new()
-        .stack_size(32 * 1024)
+        // Measured on board: Wi-Fi init + Noise XX peak at ≈ 9 KB.
+        .stack_size(NET_STACK)
         .spawn(move || {
             if let Err(e) = net() {
                 set_status(format!("network error: {e:#}"));
@@ -359,6 +387,7 @@ fn run() -> Result<()> {
             frames = 0;
             last_fps = Instant::now();
             log_heap("ui");
+            log_stack("ui");
         }
 
         if !window.has_active_animations() {
@@ -427,6 +456,7 @@ fn noise_loop(peer: &str) -> Result<()> {
             Err(e) => set_status(format!("noise error: {e:#}")),
         }
         log_heap("after noise");
+        log_stack("net");
         std::thread::sleep(Duration::from_secs(10));
     }
 }
@@ -498,6 +528,13 @@ fn recv(stream: &mut TcpStream) -> Result<Vec<u8>> {
     let mut buf = vec![0u8; len];
     stream.read_exact(&mut buf)?;
     Ok(buf)
+}
+
+/// Minimum free stack the calling thread ever had (ESP-IDF counts in bytes).
+fn log_stack(thread: &str) {
+    // SAFETY: a NULL handle queries the calling task; read-only.
+    let free = unsafe { esp_idf_svc::sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) };
+    log::info!("stack[{thread}]: min free {free} B");
 }
 
 fn log_heap(stage: &str) {
