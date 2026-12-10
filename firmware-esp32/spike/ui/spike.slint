@@ -1,51 +1,67 @@
-// M0 spike UI: a gauge, an animated bar and text, enough to exercise the
-// software renderer (anti-aliased paths, text, partial redraws).
+// Spike UI: a gauge, an animated bar and text, enough to exercise the
+// software renderer (anti-aliased paths, text, partial redraws). Positions
+// scale with the window, so the same file serves 480×320 and 800×480.
 export component SpikeWindow inherits Window {
     in property <float> cpu: 0.0;       // 0..1
     in property <int> fps: 0;
     in property <string> status: "booting";
-    in property <string> fingerprint: "";
+    in property <string> board: "";
+    in property <string> touch: "";
+    in property <bool> touching: false;
+    in property <length> touch-x: 0;
+    in property <length> touch-y: 0;
 
-    width: 480px;
-    height: 320px;
     background: #0d1117;
 
+    property <length> unit: min(root.width / 480px, root.height / 320px) * 1px;
+    property <length> gauge: 180 * root.unit;
+    property <length> right-x: root.gauge + 56 * root.unit;
+    property <length> right-w: root.width - root.right-x - 20 * root.unit;
+
     Text {
-        x: 16px; y: 12px;
-        text: "Quasar · M0 spike";
+        x: 16 * root.unit; y: 12 * root.unit;
+        text: "Quasar · spike · " + root.board;
         color: #e6edf3;
-        font-size: 22px;
+        font-size: 22 * root.unit;
     }
 
-    // CPU gauge: background track + value arc.
+    // CPU gauge: background track + value label.
     Path {
-        x: 24px; y: 60px; width: 180px; height: 180px;
+        x: 24 * root.unit; y: 60 * root.unit; width: root.gauge; height: root.gauge;
         viewbox-width: 100; viewbox-height: 100;
-        stroke: #30363d; stroke-width: 10px;
+        stroke: #30363d; stroke-width: 10 * root.unit;
         MoveTo { x: 50; y: 5; }
         ArcTo { x: 49.99; y: 5; radius-x: 45; radius-y: 45; large-arc: true; sweep: true; }
     }
     Text {
-        x: 24px; y: 130px; width: 180px;
+        x: 24 * root.unit; y: 60 * root.unit + root.gauge / 2 - 20 * root.unit; width: root.gauge;
         horizontal-alignment: center;
         text: round(root.cpu * 100) + "%";
         color: #58a6ff;
-        font-size: 36px;
+        font-size: 36 * root.unit;
     }
 
     Rectangle {
-        x: 230px; y: 80px; width: 230px; height: 18px;
-        border-radius: 9px;
+        x: root.right-x; y: 80 * root.unit; width: root.right-w; height: 18 * root.unit;
+        border-radius: 9 * root.unit;
         background: #30363d;
         Rectangle {
             x: 0; width: parent.width * root.cpu; height: parent.height;
-            border-radius: 9px;
+            border-radius: 9 * root.unit;
             background: #3fb950;
             animate width { duration: 250ms; easing: ease-out; }
         }
     }
 
-    Text { x: 230px; y: 120px; text: "FPS: " + root.fps; color: #e6edf3; font-size: 18px; }
-    Text { x: 230px; y: 150px; width: 230px; text: root.status; color: #8b949e; font-size: 14px; wrap: word-wrap; }
-    Text { x: 16px; y: 290px; text: root.fingerprint; color: #6e7681; font-size: 12px; }
+    Text { x: root.right-x; y: 120 * root.unit; text: "FPS: " + root.fps; color: #e6edf3; font-size: 18 * root.unit; }
+    Text { x: root.right-x; y: 150 * root.unit; width: root.right-w; text: root.status; color: #8b949e; font-size: 14 * root.unit; wrap: word-wrap; }
+    Text { x: 16 * root.unit; y: root.height - 30 * root.unit; text: root.touch; color: #6e7681; font-size: 12 * root.unit; }
+
+    // Touch marker, to check that touch coordinates match the panel.
+    if root.touching: Rectangle {
+        x: root.touch-x - 12px; y: root.touch-y - 12px; width: 24px; height: 24px;
+        border-radius: 12px;
+        border-width: 2px;
+        border-color: #f0883e;
+    }
 }

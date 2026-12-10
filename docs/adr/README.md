@@ -9,7 +9,7 @@ gli ADR accettati non si modificano: si superano con un nuovo ADR.
 | [0002](0002-licensing-gplv3-slint.md) | Licenza GPL-3.0-only e uso di Slint | accettata |
 | [0003](0003-workspace-toolchain-msrv.md) | Struttura del workspace, toolchain e MSRV | accettata |
 | [0004](0004-reference-hardware.md) | Hardware di riferimento per il pannello ESP32 | accettata |
-| [0005](0005-esp32-firmware-stack.md) | Stack firmware ESP32: esp-idf-svc (std) vs esp-hal (no_std) | proposta (in attesa delle misure su board) |
+| [0005](0005-esp32-firmware-stack.md) | Stack firmware ESP32: esp-idf-svc (std) vs esp-hal (no_std) | accettata |
 | [0006](0006-ci-security-pipeline.md) | Pipeline CI/CD di sicurezza | accettata |
 | [0007](0007-frame-codec.md) | Codec dei frame: postcard canonico con limite di dimensione | accettata (protocollo v0, instabile) |
 | [0008](0008-transport-framing-and-loopback.md) | Trasporto v0: frame con prefisso di lunghezza su TCP, solo loopback fino a M3 | framing accettato; vincolo loopback superato da ADR-0011 |
