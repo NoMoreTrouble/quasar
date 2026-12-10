@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-12-02 · Branch: `m5/android`_
+_Ultimo aggiornamento: 2026-12-02 · Branch: `main`_
 
 ## Decisioni del proprietario
 
@@ -22,7 +22,7 @@ _Ultimo aggiornamento: 2026-12-02 · Branch: `m5/android`_
 | M2 | App desktop, motore di layout, temi | ✅ integrata (PR #11) |
 | M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | ✅ integrata (PR #12) |
 | M4 | Docker | ✅ integrata (PR #19) |
-| M5 | Android | 🟡 PR aperta; verificata su telefono reale |
+| M5 | Android | ✅ integrata (PR #26) |
 | M6 | Firmware ESP32 | ⚪ |
 | M7 | Designer + OTA firmata | ⚪ |
 | M8 | Hardening e release | ⚪ |
@@ -147,13 +147,12 @@ QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # c
 | `cargo xtask android`: build senza Gradle, zip deterministico, zipalign 16 KB, apksigner | ✅ |
 | UI: safe area, modalità touch, barra compatta, dialoghi su schermi stretti, snapshot telefono | ✅ |
 | Pairing e dashboard dal telefono verso l'agent sul PC | ✅ verificato (2026-12-02) |
-| Job CI con doppia build e confronto hash | ✅ scritto; ⏳ mai eseguito |
+| Job CI con doppia build e confronto hash | ✅ verde in CI |
 | Vista Container su telefono, rotazione, tastiera, discovery mDNS automatica | ✅ verificato (2026-12-02) |
 
 ## Prossimi passi
 
-1. Integrare la PR della M5 quando la CI è verde (primo giro del job Android).
-2. M6, firmware ESP32.
+1. **M6, firmware ESP32**: rendering locale di layout e tema, ricezione metriche, profili 16:9 e 4:3.
 
 ## Domande aperte per il proprietario
 
