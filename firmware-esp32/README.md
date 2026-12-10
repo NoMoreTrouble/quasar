@@ -93,11 +93,13 @@ Lo stesso test gira in CI (`.github/workflows/esp32.yml`).
 
 | Misura | Valore |
 |---|---|
-| Immagine app | 900 KB (14,3% dello slot OTA) |
+| Immagine app | 900 KB senza Wi-Fi, 1,6 MB con Wi-Fi (25,5% dello slot OTA) |
 | PSRAM | 8 MB octal (AP Memory, 80 MHz), codice e rodata eseguiti dalla PSRAM |
 | Heap interno libero, UI a regime senza Wi-Fi | ≈ 210 KB, stabile |
-| Frame rate | 46 fps, pari al refresh del pannello (PCLK 20 MHz) |
-| Heap con Wi-Fi + Noise, tempi di handshake reali | da misurare |
+| Heap interno libero con Wi-Fi + UI + Noise | ≈ 67 KB (minimo 61,7 KB), stabile |
+| Frame rate, anche con Wi-Fi | 46 fps, pari al refresh del pannello (PCLK 20 MHz) |
+| Wi-Fi associato | 6,1 s |
+| Handshake Noise XX verso il PC in LAN | ≈ 370 ms (primo 653 ms) |
 
 Lezioni emerse:
 - la feature `std` di Slint attiva il caricamento dei font di sistema (`memmap2`), che non compila

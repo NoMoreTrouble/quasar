@@ -159,13 +159,13 @@ QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # c
 | Board reale identificata, pinout e timing documentati ([ADR-0004](docs/adr/0004-reference-hardware.md)) | ✅ |
 | Spike sulla VIEWE: pannello RGB 800×480 a doppio buffer, touch GT911, scelta della board con le feature | ✅ verificato su board (immagine stabile, touch allineato) |
 | Misure su board senza Wi-Fi: 46 fps, ≈ 210 KB di heap interno libero | ✅ |
-| Misure con Wi-Fi + Noise verso l'host, poi decisione sull'ADR-0005 | ⏳ servono le credenziali Wi-Fi in un file locale |
+| Misure con Wi-Fi + Noise verso il PC: 46 fps, ≈ 67 KB di heap interno, handshake ≈ 370 ms | ✅ ADR-0005 accettata |
+| Recupero di RAM interna (stack UI e buffer Wi-Fi in PSRAM) | ⚪ |
 | Firmware di produzione: layout e tema in locale, metriche dall'agent, pairing | ⚪ |
 
 ## Prossimi passi
 
-1. Misure con Wi-Fi e chiusura dell'ADR-0005.
-2. **M6, firmware ESP32**: rendering locale di layout e tema, ricezione metriche, profili 16:9 e 4:3.
+1. **M6, firmware ESP32**: rendering locale di layout e tema, ricezione metriche, profili 16:9 e 4:3.
 
 ## Domande aperte per il proprietario
 
