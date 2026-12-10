@@ -56,6 +56,21 @@ trip cifrato verso `firmware-esp32/spike-peer` (host), con log dell'heap interno
 | Connessione Wi-Fi (WPA2) | 6,1 s dall'avvio del driver | rete domestica, 2,4 GHz |
 | Handshake Noise XX verso il PC | **≈ 370 ms** (653 ms il primo), round trip totale 415–570 ms | X25519 software su Xtensa; costo una tantum per connessione |
 
+### Recupero di RAM interna (2026-12-11)
+
+| Intervento | Effetto |
+|---|---|
+| Stack del thread UI (64 KB, picco misurato ≈ 49 KB) in PSRAM | +64 KB; rendering un po' più lento: 44,8 fps medi invece di 46, picchi rari a 44 ms per frame |
+| Buffer di Wi-Fi e lwIP in PSRAM (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`) | Wi-Fi a regime ≈ 99 KB di RAM interna invece di ≈ 85 KB + buffer |
+| Codice del Wi-Fi fuori dalla IRAM (`CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n`) | +18 KB all'avvio |
+| Stack del thread di rete da 32 a 20 KB (picco misurato ≈ 9,5 KB) | +12 KB |
+| **Totale con Wi-Fi + UI + Noise** | **≈ 135 KB liberi (minimo 133 KB)**, dai ≈ 67 KB di prima |
+
+Vincolo emerso: ESP-IDF interrompe con un assert ogni accesso alla flash (anche la sola ricerca
+di una partizione) fatto da un task con lo stack in PSRAM, perché la cache viene congelata. La NVS
+quindi si apre nel task principale prima di creare il thread UI, e tutto quello che scrive in flash
+(Wi-Fi, NVS, OTA) resta in thread con lo stack in RAM interna.
+
 Stima teorica degli FPS: un frame pieno 480×320×16 bit sono 2,46 Mbit, cioè circa 16 fps al massimo
 con SPI a 40 MHz. Con il ridisegno parziale di Slint (`ReusedBuffer`) i widget che cambiano poco
 (gauge, testo) restano ben sopra i 30 fps.
