@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-12-02 · Branch: `main`_
+_Ultimo aggiornamento: 2026-12-10 · Branch: `m6/viewe-board`_
 
 ## Decisioni del proprietario
 
@@ -11,6 +11,8 @@ _Ultimo aggiornamento: 2026-12-02 · Branch: `main`_
 | 2026-11-29 | Display | "Consigliami" → **480×320 SPI ST7796** + profilo **800×480 RGB** |
 | 2026-11-29 | Touch | **Opzionale** (supportato se presente, mai richiesto) |
 | 2026-11-30 | Licenza | **GPL-3.0-only** confermata |
+| 2026-12-10 | Board reale | **VIEWE UEDX80480050E-WB-A**: ESP32-S3-N16R8, 5" 800×480 RGB (ST7262), touch GT911 ([ADR-0004](docs/adr/0004-reference-hardware.md)) |
+| 2026-12-10 | eFuse | **Non si toccano** finché il proprietario non approva una procedura (Secure Boot / Flash Encryption in M8) |
 | 2026-11-30 | Hosting | GitHub `NoMoreTrouble/quasar` (pubblico), push fatto; gestione di issue/PR affidata al lead engineer |
 
 ## Milestone
@@ -23,7 +25,7 @@ _Ultimo aggiornamento: 2026-12-02 · Branch: `main`_
 | M3 | Rete: mDNS, identità, pairing, canale cifrato, ruoli | ✅ integrata (PR #12) |
 | M4 | Docker | ✅ integrata (PR #19) |
 | M5 | Android | ✅ integrata (PR #26) |
-| M6 | Firmware ESP32 | ⚪ |
+| M6 | Firmware ESP32 | 🟡 spike sulla board reale |
 | M7 | Designer + OTA firmata | ⚪ |
 | M8 | Hardening e release | ⚪ |
 
@@ -150,14 +152,24 @@ QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # c
 | Job CI con doppia build e confronto hash | ✅ verde in CI |
 | Vista Container su telefono, rotazione, tastiera, discovery mDNS automatica | ✅ verificato (2026-12-02) |
 
+## M6: dettaglio
+
+| Attività | Stato |
+|---|---|
+| Board reale identificata, pinout e timing documentati ([ADR-0004](docs/adr/0004-reference-hardware.md)) | ✅ |
+| Spike sulla VIEWE: pannello RGB 800×480 a doppio buffer, touch GT911, scelta della board con le feature | ✅ verificato su board (immagine stabile, touch allineato) |
+| Misure su board senza Wi-Fi: 46 fps, ≈ 210 KB di heap interno libero | ✅ |
+| Misure con Wi-Fi + Noise verso l'host, poi decisione sull'ADR-0005 | ⏳ servono le credenziali Wi-Fi in un file locale |
+| Firmware di produzione: layout e tema in locale, metriche dall'agent, pairing | ⚪ |
+
 ## Prossimi passi
 
-1. **M6, firmware ESP32**: rendering locale di layout e tema, ricezione metriche, profili 16:9 e 4:3.
+1. Misure con Wi-Fi e chiusura dell'ADR-0005.
+2. **M6, firmware ESP32**: rendering locale di layout e tema, ricezione metriche, profili 16:9 e 4:3.
 
 ## Domande aperte per il proprietario
 
-1. **Board**: se ne compri una, la N16R8 con ST7796 (o una board S3 con 800×480 integrato) è
-   compatibile con tutto quanto fatto finora.
+Nessuna.
 
 ## Note e debiti tecnici
 
@@ -187,5 +199,8 @@ QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # c
   solo il backend AVX-512, non usato sull'ESP32 né per X25519). Il firmware non è ancora sotto
   `cargo-deny`; lo sarà in M6.
 - `cargo-vet` rinviato a M8 ([ADR-0006](docs/adr/0006-ci-security-pipeline.md)).
+- La build ESP-IDF in locale a volte si ferma senza messaggio nel passo `ldgen`: il kernel registra
+  segfault di Python, quasi sempre sul core fisico 24 (CPU logiche 12/13), insieme a crash di altri
+  programmi. Rilanciando passa. Rafforza il sospetto di instabilità della CPU descritto sopra.
 - Toolchain installata in locale: `espup` (toolchain `esp`), `ldproxy`, `espflash` 4.5.0,
   `cargo-deny` 0.21.0 (le ultime versioni richiedono rustc ≥ 1.95 per la compilazione).

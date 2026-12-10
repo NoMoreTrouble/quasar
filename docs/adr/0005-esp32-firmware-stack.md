@@ -42,7 +42,17 @@ trip cifrato verso `firmware-esp32/spike-peer` (host), con log dell'heap interno
 | Heap interno libero dopo init Slint | 344 KB (Slint ≈ 4 KB) | QEMU |
 | Heap interno libero con rete + UI a regime | ≈ 288 KB, stabile | QEMU (Ethernet emulata) |
 | Handshake Noise XX + round trip cifrato verso host | **funziona**, ≈ 0,4 KB di heap residuo | QEMU |
-| FPS reali su SPI 40 MHz, heap con Wi-Fi | **da misurare su board** | — |
+| FPS reali su SPI 40 MHz | non misurabili: nessuna board ST7796 | — |
+
+### Misure su board (2026-12-10, VIEWE UEDX80480050E-WB-A, 800×480 RGB)
+
+| Misura | Valore | Note |
+|---|---|---|
+| Immagine app release | 900 KB (14,3% di uno slot OTA) | con driver RGB e GT911 |
+| PSRAM | 8 MB octal, 7,3 MB al heap | codice e rodata eseguiti dalla PSRAM (XIP) |
+| Heap interno libero con UI a regime, senza Wi-Fi | **≈ 210 KB**, stabile | include 64 KB di stack del thread UI e 32 KB di bounce buffer |
+| Frame rate | **46 fps**, pari al refresh del pannello | doppio buffer in PSRAM sincronizzato a fine frame |
+| Heap interno con Wi-Fi + Noise | **da misurare** | — |
 
 Stima teorica degli FPS: un frame pieno 480×320×16 bit sono 2,46 Mbit, cioè circa 16 fps al massimo
 con SPI a 40 MHz. Con il ridisegno parziale di Slint (`ReusedBuffer`) i widget che cambiano poco

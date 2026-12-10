@@ -6,7 +6,7 @@ vedi [ADR-0003](../docs/adr/0003-workspace-toolchain-msrv.md) e
 
 | Cartella | Contenuto |
 |---|---|
-| `spike/` | Spike tecnico M0: Slint + Wi-Fi + Noise XX su `esp-idf-svc` (codice usa e getta) |
+| `spike/` | Spike tecnico: Slint + Wi-Fi + Noise XX su `esp-idf-svc` (codice usa e getta) |
 | `spike-peer/` | Responder Noise lato host per lo spike |
 
 Il firmware di produzione arriva in M6.
@@ -23,8 +23,17 @@ La prima build scarica ESP-IDF v5.5.5 e i suoi tool (~2 GB) in `spike/.embuild/`
 
 ## Spike: build e flash sulla board di riferimento
 
-Board ESP32-S3-N16R8 + ST7796 480×320 SPI. Collegamenti: SCLK 12, MOSI 11, CS 10, DC 9,
-RST 8, BL 7 (le GPIO 33–37 sono riservate alla PSRAM octal).
+La build sceglie la board con le feature di Cargo:
+
+| Build | Board |
+|---|---|
+| `cargo build --release` | **VIEWE UEDX80480050E-WB-A** (riferimento): ESP32-S3-N16R8, 5" 800×480 RGB ST7262, touch GT911 |
+| `--features st7796` | ESP32-S3-N16R8 + ST7796 480×320 SPI: SCLK 12, MOSI 11, CS 10, DC 9, RST 8, BL 7 |
+| `--features qemu` | QEMU di Espressif, senza display (vedi sotto) |
+
+Pinout e timing della VIEWE sono in [ADR-0004](../docs/adr/0004-reference-hardware.md). La board si
+collega via USB-C al CH340C (`/dev/ttyUSB0` su Linux, gruppo `uucp` su Arch e `dialout` su
+Debian/Ubuntu; dopo `usermod -aG` serve un nuovo login completo).
 
 ```sh
 cd firmware-esp32/spike
@@ -37,6 +46,15 @@ cd firmware-esp32/spike-peer && cargo run --release -- 0.0.0.0:7878
 ```
 
 Nel monitor seriale compaiono `fps=… avg_render_us=…`, `heap[…]` e `noise XX ok: handshake … ms`.
+Sulla VIEWE lo schermo mostra anche un cerchio sotto il dito e le coordinate del touch.
+
+> ⚠️ Lo spike non attiva Secure Boot né Flash Encryption, e nessun comando di questa guida scrive
+> eFuse: sono operazioni irreversibili, riservate a una procedura approvata (M8).
+
+Note sul pannello RGB (`src/rgb.rs`): due framebuffer in PSRAM e due bounce buffer in RAM interna,
+con lo scambio dei buffer sincronizzato a fine frame. Disegnare direttamente nel buffer visualizzato
+produceva sfarfallii visibili. Il rendering a schermo pieno richiede più dei 20 KB di stack del task
+principale di ESP-IDF, quindi la UI gira in un thread da 64 KB.
 
 ## Spike in emulazione (QEMU di Espressif)
 
@@ -69,7 +87,17 @@ Lo stesso test gira in CI (`.github/workflows/esp32.yml`).
 | Handshake Noise XX + round trip cifrato | ok; 28–39 ms di handshake | QEMU (tempi **non** rappresentativi) |
 | Delta di heap per un handshake | ≈ 0,4 KB residui | QEMU |
 | FPS / tempo di render con il ridisegno parziale | 1500+ fps, ~0,6 ms per frame (solo l'area cambiata, senza SPI) | QEMU (**non** rappresentativo) |
-| FPS reali su SPI 40 MHz | **da misurare su board** (≈16 fps teorici a schermo pieno) | — |
+| FPS reali su SPI 40 MHz | non misurati: nessuna board ST7796 (≈16 fps teorici a schermo pieno) | — |
+
+### Su board (2026-12-10, VIEWE 800×480 RGB)
+
+| Misura | Valore |
+|---|---|
+| Immagine app | 900 KB (14,3% dello slot OTA) |
+| PSRAM | 8 MB octal (AP Memory, 80 MHz), codice e rodata eseguiti dalla PSRAM |
+| Heap interno libero, UI a regime senza Wi-Fi | ≈ 210 KB, stabile |
+| Frame rate | 46 fps, pari al refresh del pannello (PCLK 20 MHz) |
+| Heap con Wi-Fi + Noise, tempi di handshake reali | da misurare |
 
 Lezioni emerse:
 - la feature `std` di Slint attiva il caricamento dei font di sistema (`memmap2`), che non compila

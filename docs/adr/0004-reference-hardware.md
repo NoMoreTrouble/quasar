@@ -32,6 +32,31 @@ senza legare il prodotto a un solo modello.
 
 Pinout di riferimento (DevKitC-1 + modulo SPI): SCLK 12, MOSI 11, CS 10, DC 9, RST 8, BL 7.
 
+## Aggiornamento 2026-12-10: board del proprietario
+
+Il proprietario ha comprato una **VIEWE UEDX80480050E-WB-A**, che corrisponde al profilo grande. Da
+oggi è la **board di riferimento**; l'ST7796 SPI resta supportato dallo spike (feature `st7796`) ma
+non ha hardware su cui essere provato.
+
+| | |
+|---|---|
+| Modulo | ESP32-S3-WROOM-1 **N16R8** (rev. v0.2): 16 MB flash, 8 MB PSRAM octal AP Memory a 80 MHz (verificati su board) |
+| Display | 5" IPS 800×480, controller **ST7262**, RGB parallelo 16 bit (RGB565), nessuna inizializzazione via SPI |
+| Pin RGB | HSYNC 39, VSYNC 41, DE 40, PCLK 42; D0–D15 = B0–B4 8, 3, 46, 9, 1 · G0–G5 5, 6, 7, 15, 16, 4 · R0–R4 45, 48, 47, 21, 14 |
+| Timing | PCLK 20 MHz sul fronte di discesa; H: impulso 1, back porch 42, front porch 20; V: impulso 10, back porch 12, front porch 4 (≈ 46 Hz) |
+| Retroilluminazione | GPIO 2 (PWM) |
+| Touch | **GT911** capacitivo, I²C SDA 19 / SCL 20, indirizzo 0x5D (RST e INT non collegati al SoC) |
+| USB | CH340C su UART0 (GPIO 43/44); GPIO 19/20 sono usate dal touch, quindi niente USB nativo |
+| Altro | slot microSD (CS 10, SPI 11/12/13), LED RGB WS2812 |
+
+Fonti: datasheet "UEDX80480050E-WB-A V3.3 SPEC" e la definizione della board nel repository del
+produttore (`VIEWESMART/UEDX80480050ESP32-5inch-Touch-Display`,
+`BOARD_VIEWE_UEDX80480050E_WB_A.h`). Il produttore ha anche una variante `..._WB_A_2.h`: la board
+del proprietario funziona con la prima.
+
+**eFuse**: Secure Boot e Flash Encryption sono disattivati e gli eFuse di sicurezza sono vergini. Per
+decisione del proprietario non si toccano finché non approva esplicitamente una procedura (M8).
+
 ## Conseguenze
 
 - Tutte le misure dello spike e i profili di test del layout usano questi formati.
