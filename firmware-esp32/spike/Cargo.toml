@@ -17,6 +17,9 @@ harness = false
 # Run in Espressif QEMU: no SPI display, lines are rendered and discarded.
 # Build with ESP_IDF_SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.qemu".
 qemu = []
+# Old reference module of ADR-0004: ST7796 480×320 over SPI. Without any
+# feature the build targets the VIEWE UEDX80480050E-WB-A (800×480 RGB).
+st7796 = []
 
 [dependencies]
 log = "0.4"

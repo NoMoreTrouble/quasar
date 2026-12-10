@@ -14,6 +14,16 @@ CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
+# 800×480 RGB panel (VIEWE board), per Espressif's RGB LCD guidance: run code
+# and rodata from PSRAM so flash writes (NVS, OTA) do not stall the LCD, use
+# the larger data cache with 64-byte lines for PSRAM throughput, keep the RGB
+# ISR in IRAM, and let the driver resynchronise in VSYNC if the DMA underruns.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
+CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
+
 # The partition table (two OTA slots, for M7) is applied by espflash at
 # flash time: see `partitions.csv` and the runner in .cargo/config.toml.
 

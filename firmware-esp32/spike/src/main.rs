@@ -1,12 +1,17 @@
-//! Quasar M0 technical spike for ESP32-S3 (esp-idf-svc, std).
+//! Quasar technical spike for ESP32-S3 (esp-idf-svc, std).
 //!
 //! Goal: measure the cost of the three riskiest pieces running together on
-//! the reference board (ESP32-S3-N16R8 + ST7796 480×320 SPI):
+//! real hardware:
 //!
-//! 1. Slint software renderer driving the display line by line (FPS);
+//! 1. Slint software renderer driving the display (FPS, render time);
 //! 2. Wi-Fi station via ESP-IDF;
 //! 3. a Noise `XX` handshake + encrypted round trip over TCP with a host peer
 //!    (`firmware-esp32/spike-peer`), timing and heap usage.
+//!
+//! Target board, chosen at build time (see `build.rs`):
+//! - default: VIEWE UEDX80480050E-WB-A, 800×480 RGB (ST7262) + GT911 touch;
+//! - feature `st7796`: ESP32-S3-N16R8 + ST7796 480×320 SPI module;
+//! - feature `qemu`: Espressif QEMU, no display, emulated Ethernet.
 //!
 //! Configuration is read at *compile time* from environment variables, so no
 //! credential ever lands in the repository:
@@ -15,7 +20,13 @@
 //!
 //! This is throw-away measurement code: production firmware lands in M6.
 
-#![cfg_attr(feature = "qemu", allow(unused_imports, dead_code))]
+#![cfg_attr(not(board = "st7796"), allow(unused_imports))]
+#![cfg_attr(board = "qemu", allow(dead_code))]
+
+#[cfg(board = "viewe")]
+mod gt911;
+#[cfg(board = "viewe")]
+mod rgb;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -33,17 +44,20 @@ use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriverConfig, config::Config as 
 use esp_idf_svc::hal::units::FromValueType;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::wifi::{AuthMethod, BlockingWifi, ClientConfiguration, Configuration, EspWifi};
-use mipidsi::interface::SpiInterface;
-use mipidsi::models::ST7796;
-use mipidsi::options::{Orientation, Rotation};
 use slint::platform::software_renderer::{
     LineBufferProvider, MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel,
 };
 
 slint::include_modules!();
 
+#[cfg(board = "viewe")]
+use rgb::{HEIGHT, WIDTH};
+#[cfg(not(board = "viewe"))]
 const WIDTH: u16 = 480;
+#[cfg(not(board = "viewe"))]
 const HEIGHT: u16 = 320;
+
+const BOARD: &str = env!("QUASAR_SPIKE_BOARD");
 const NOISE_PARAMS: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 
 const WIFI_SSID: Option<&str> = option_env!("QUASAR_WIFI_SSID");
@@ -81,16 +95,18 @@ impl slint::platform::Platform for EspPlatform {
     }
 }
 
-/// Streams each rendered line straight to the panel over SPI.
+/// ST7796: streams each rendered line straight to the panel over SPI.
+#[cfg(board = "st7796")]
 struct DisplayLines<'a, DI, RST>
 where
     DI: mipidsi::interface::Interface<Word = u8>,
     RST: embedded_hal::digital::OutputPin,
 {
-    display: &'a mut mipidsi::Display<DI, ST7796, RST>,
+    display: &'a mut mipidsi::Display<DI, mipidsi::models::ST7796, RST>,
     line: &'a mut [Rgb565Pixel],
 }
 
+#[cfg(board = "st7796")]
 impl<DI, RST> LineBufferProvider for DisplayLines<'_, DI, RST>
 where
     DI: mipidsi::interface::Interface<Word = u8>,
@@ -123,12 +139,12 @@ where
 
 /// QEMU variant: renders every line into the buffer and discards it, so that
 /// the renderer cost is measured without a display.
-#[cfg(feature = "qemu")]
+#[cfg(board = "qemu")]
 struct NullLines<'a> {
     line: &'a mut [Rgb565Pixel],
 }
 
-#[cfg(feature = "qemu")]
+#[cfg(board = "qemu")]
 impl LineBufferProvider for NullLines<'_> {
     type TargetPixel = Rgb565Pixel;
 
@@ -149,12 +165,52 @@ fn main() -> Result<()> {
     esp_idf_svc::log::EspLogger::initialize_default();
     log_heap("boot");
 
+    // The software renderer needs more stack than the ESP-IDF main task has
+    // (a full 800×480 frame overflowed 20 KB): run the UI in its own thread.
+    std::thread::Builder::new()
+        .name("ui".into())
+        .stack_size(UI_STACK)
+        .spawn(run)?
+        .join()
+        .map_err(|_| anyhow!("UI thread panicked"))?
+}
+
+const UI_STACK: usize = 64 * 1024;
+
+fn run() -> Result<()> {
     let p = Peripherals::take()?;
     let sysloop = EspSystemEventLoop::take()?;
     let nvs = EspDefaultNvsPartition::take()?;
 
+    // --- Display: VIEWE 800×480 RGB, frame buffer in PSRAM. ---
+    #[cfg(board = "viewe")]
+    let mut panel = rgb::RgbPanel::new()?;
+    // The RGB driver takes its GPIOs by number; the backlight is a plain
+    // output (PWM dimming is for M6).
+    #[cfg(board = "viewe")]
+    let mut backlight = PinDriver::output(p.pins.gpio2)?;
+    #[cfg(board = "viewe")]
+    backlight.set_high()?;
+    #[cfg(board = "viewe")]
+    let mut touch = {
+        use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
+        let i2c = I2cDriver::new(
+            p.i2c0,
+            p.pins.gpio19, // SDA
+            p.pins.gpio20, // SCL
+            &I2cConfig::new().baudrate(400.kHz().into()),
+        )?;
+        match gt911::Gt911::probe(i2c) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                log::warn!("touch disabled: {e:#}");
+                None
+            }
+        }
+    };
+
     // --- Display: ST7796 on SPI2. Pins avoid GPIO 33-37 (octal PSRAM). ---
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(board = "st7796")]
     let spi = SpiDeviceDriver::new_single(
         p.spi2,
         p.pins.gpio12, // SCLK
@@ -164,46 +220,58 @@ fn main() -> Result<()> {
         &SpiDriverConfig::new(),
         &SpiConfig::new().baudrate(40.MHz().into()).write_only(true),
     )?;
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(board = "st7796")]
     let dc = PinDriver::output(p.pins.gpio9)?;
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(board = "st7796")]
     let rst = PinDriver::output(p.pins.gpio8)?;
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(board = "st7796")]
     let mut backlight = PinDriver::output(p.pins.gpio7)?;
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(board = "st7796")]
     let mut spi_buf = vec![0u8; 4096];
-    #[cfg(not(feature = "qemu"))]
-    let di = SpiInterface::new(spi, dc, &mut spi_buf);
-    #[cfg(not(feature = "qemu"))]
-    let mut display = mipidsi::Builder::new(ST7796, di)
-        .display_size(HEIGHT, WIDTH) // native portrait 320×480
-        .orientation(Orientation::new().rotate(Rotation::Deg90))
-        .reset_pin(rst)
-        .init(&mut Ets)
-        .map_err(|e| anyhow!("display init failed: {e:?}"))?;
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(board = "st7796")]
+    let di = mipidsi::interface::SpiInterface::new(spi, dc, &mut spi_buf);
+    #[cfg(board = "st7796")]
+    let mut display = {
+        use mipidsi::options::{Orientation, Rotation};
+        mipidsi::Builder::new(mipidsi::models::ST7796, di)
+            .display_size(HEIGHT, WIDTH) // native portrait 320×480
+            .orientation(Orientation::new().rotate(Rotation::Deg90))
+            .reset_pin(rst)
+            .init(&mut Ets)
+            .map_err(|e| anyhow!("display init failed: {e:?}"))?
+    };
+    #[cfg(board = "st7796")]
     backlight.set_high()?;
     log_heap("display ready");
 
     // --- Slint ---
+    // Two alternating frame buffers on the RGB panel; one reused buffer on
+    // the line-by-line targets.
+    #[cfg(board = "viewe")]
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::SwappedBuffers);
+    #[cfg(not(board = "viewe"))]
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
-    window.set_size(slint::PhysicalSize::new(u32::from(WIDTH), u32::from(HEIGHT)));
+    window.set_size(slint::PhysicalSize::new(
+        u32::from(WIDTH),
+        u32::from(HEIGHT),
+    ));
     slint::platform::set_platform(Box::new(EspPlatform {
         window: window.clone(),
         start: Instant::now(),
     }))
     .map_err(|e| anyhow!("set_platform: {e:?}"))?;
     let ui = SpikeWindow::new().map_err(|e| anyhow!("slint: {e:?}"))?;
+    ui.set_board(format!("{BOARD} {WIDTH}×{HEIGHT}").into());
     ui.set_status("UI up, starting network…".into());
     log_heap("slint ready");
 
     // --- Network in its own thread so that the UI keeps rendering. ---
-    #[cfg(not(feature = "qemu"))]
+    #[cfg(not(board = "qemu"))]
     let net = {
         let modem = p.modem;
         move || network(modem, sysloop, nvs)
     };
-    #[cfg(feature = "qemu")]
+    #[cfg(board = "qemu")]
     let net = {
         let mac = p.mac;
         drop(nvs);
@@ -218,9 +286,12 @@ fn main() -> Result<()> {
         })?;
 
     // --- UI loop with FPS measurement. ---
+    #[cfg(not(board = "viewe"))]
     let mut line = vec![Rgb565Pixel(0); usize::from(WIDTH)];
     let (mut frames, mut last_fps, mut seen_gen) = (0u32, Instant::now(), 0u32);
-    let mut render_us: u128 = 0;
+    let (mut render_us, mut max_render_us): (u128, u128) = (0, 0);
+    #[cfg(board = "viewe")]
+    let mut last_touch_poll = Instant::now();
     let start = Instant::now();
     loop {
         slint::platform::update_timers_and_animations();
@@ -237,26 +308,53 @@ fn main() -> Result<()> {
             }
         }
 
+        // GT911 refreshes at ~100 Hz; polling every 20 ms is plenty.
+        #[cfg(board = "viewe")]
+        if let Some(t) = touch.as_mut()
+            && last_touch_poll.elapsed() >= Duration::from_millis(20)
+        {
+            last_touch_poll = Instant::now();
+            match t.poll() {
+                Ok(Some(Some((x, y)))) => {
+                    ui.set_touching(true);
+                    ui.set_touch_x(f32::from(x));
+                    ui.set_touch_y(f32::from(y));
+                    ui.set_touch(format!("touch: {x}, {y}").into());
+                }
+                Ok(Some(None)) => ui.set_touching(false),
+                Ok(None) => {}
+                Err(e) => log::warn!("touch: {e:#}"),
+            }
+        }
+
         let t_frame = Instant::now();
         if window.draw_if_needed(|renderer| {
-            #[cfg(not(feature = "qemu"))]
+            #[cfg(board = "viewe")]
+            if let Err(e) = panel.render(|fb| {
+                renderer.render(fb, usize::from(WIDTH));
+            }) {
+                log::error!("{e:#}");
+            }
+            #[cfg(board = "st7796")]
             renderer.render_by_line(DisplayLines {
                 display: &mut display,
                 line: &mut line,
             });
-            #[cfg(feature = "qemu")]
+            #[cfg(board = "qemu")]
             renderer.render_by_line(NullLines { line: &mut line });
         }) {
             frames += 1;
-            render_us += t_frame.elapsed().as_micros();
+            let us = t_frame.elapsed().as_micros();
+            render_us += us;
+            max_render_us = max_render_us.max(us);
         }
 
         if last_fps.elapsed() >= Duration::from_secs(1) {
             log::info!(
-                "fps={frames} avg_render_us={}",
+                "fps={frames} avg_render_us={} max_render_us={max_render_us}",
                 render_us / u128::from(frames.max(1))
             );
-            render_us = 0;
+            (render_us, max_render_us) = (0, 0);
             ui.set_fps(i32::try_from(frames).unwrap_or(i32::MAX));
             frames = 0;
             last_fps = Instant::now();
@@ -305,7 +403,7 @@ fn network(
 
 /// QEMU variant: OpenCores Ethernet with QEMU user networking; the host is
 /// reachable at 10.0.2.2.
-#[cfg(feature = "qemu")]
+#[cfg(board = "qemu")]
 fn network_qemu(
     mac: esp_idf_svc::hal::mac::MAC<'static>,
     sysloop: EspSystemEventLoop,
@@ -352,13 +450,18 @@ fn noise_roundtrip(peer: &str) -> Result<String> {
     let mut payload = vec![0u8; 1024];
 
     // -> e
-    let n = hs.write_message(&[], &mut msg).map_err(|e| anyhow!("{e:?}"))?;
+    let n = hs
+        .write_message(&[], &mut msg)
+        .map_err(|e| anyhow!("{e:?}"))?;
     send(&mut stream, msg.get(..n).unwrap_or_default())?;
     // <- e, ee, s, es
     let frame = recv(&mut stream)?;
-    hs.read_message(&frame, &mut payload).map_err(|e| anyhow!("{e:?}"))?;
+    hs.read_message(&frame, &mut payload)
+        .map_err(|e| anyhow!("{e:?}"))?;
     // -> s, se
-    let n = hs.write_message(&[], &mut msg).map_err(|e| anyhow!("{e:?}"))?;
+    let n = hs
+        .write_message(&[], &mut msg)
+        .map_err(|e| anyhow!("{e:?}"))?;
     send(&mut stream, msg.get(..n).unwrap_or_default())?;
     let hs_ms = t0.elapsed().as_millis();
 
