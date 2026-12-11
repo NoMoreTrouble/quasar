@@ -29,13 +29,13 @@ mod generated {
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-pub use generated::{DashboardWindow, ListRow, Metrics, PanelWindow, Theme, WidgetItem};
 #[cfg(feature = "desktop")]
 pub use generated::{ContainerRow, DiscoveredRow, LogRow, MainWindow};
+pub use generated::{DashboardWindow, ListRow, Metrics, PanelWindow, Theme, WidgetItem};
 use quasar_core::layout::{LayoutDoc, Viewport, compute};
 use quasar_core::metrics::{GpuMetrics, HostInfo, LoadAverage, MetricsSnapshot, human_bytes};
 use quasar_core::theme::{Color, Theme as ThemeSpec};
-use slint::{ComponentHandle, Global, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Global, Model, ModelRc, SharedString, VecModel};
 
 /// Number of samples kept for sparklines.
 pub const HISTORY_LEN: usize = 120;
@@ -155,8 +155,33 @@ where
     g.set_spacing(f32::from(theme.spacing_dp));
 }
 
-fn rows(v: Vec<ListRow>) -> ModelRc<ListRow> {
-    ModelRc::from(Rc::new(VecModel::from(v)))
+/// Brings the model in `current` to `new` in place, touching only the rows
+/// that changed, and returns `None`; returns a fresh model to set when
+/// `current` is not one of ours (the empty default of the `.slint` file).
+///
+/// Replacing a model makes Slint rebuild every repeated element and redraw
+/// the whole widget even when nothing changed: on the ESP32 panel that was
+/// most of the screen at every snapshot, ≈ 150 ms of rendering (M6).
+fn sync_model<T: Clone + PartialEq + 'static>(
+    current: &ModelRc<T>,
+    new: Vec<T>,
+) -> Option<ModelRc<T>> {
+    let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() else {
+        return Some(ModelRc::from(Rc::new(VecModel::from(new))));
+    };
+    let old_len = model.row_count();
+    let new_len = new.len();
+    for (i, value) in new.into_iter().enumerate() {
+        if i >= old_len {
+            model.push(value);
+        } else if model.row_data(i).as_ref() != Some(&value) {
+            model.set_row_data(i, value);
+        }
+    }
+    for i in (new_len..old_len).rev() {
+        model.remove(i);
+    }
+    None
 }
 
 fn row(label: impl Into<SharedString>, value: impl Into<SharedString>, ratio: f32) -> ListRow {
@@ -228,7 +253,9 @@ fn set_cpu_and_memory(metrics: &Metrics<'_>, snap: &MetricsSnapshot) {
         .iter()
         .map(|&c| ratio(c))
         .collect();
-    metrics.set_cores(ModelRc::from(Rc::new(VecModel::from(cores))));
+    if let Some(m) = sync_model(&metrics.get_cores(), cores) {
+        metrics.set_cores(m);
+    }
     metrics.set_load(format_load(snap.load).into());
 
     let mem = &snap.memory;
@@ -271,7 +298,9 @@ fn set_network(metrics: &Metrics<'_>, history: &History) {
 }
 
 fn set_lists(metrics: &Metrics<'_>, snap: &MetricsSnapshot) {
-    metrics.set_disks(rows(
+    set_rows(
+        &metrics.get_disks(),
+        |m| metrics.set_disks(m),
         snap.disks
             .iter()
             .map(|disk| {
@@ -283,8 +312,10 @@ fn set_lists(metrics: &Metrics<'_>, snap: &MetricsSnapshot) {
                 )
             })
             .collect(),
-    ));
-    metrics.set_processes(rows(
+    );
+    set_rows(
+        &metrics.get_processes(),
+        |m| metrics.set_processes(m),
         snap.processes
             .iter()
             .map(|proc| {
@@ -298,8 +329,10 @@ fn set_lists(metrics: &Metrics<'_>, snap: &MetricsSnapshot) {
                 row(proc.name.as_str(), value, -1.0)
             })
             .collect(),
-    ));
-    metrics.set_temperatures(rows(
+    );
+    set_rows(
+        &metrics.get_temperatures(),
+        |m| metrics.set_temperatures(m),
         snap.temperatures
             .iter()
             .map(|temp| {
@@ -312,8 +345,19 @@ fn set_lists(metrics: &Metrics<'_>, snap: &MetricsSnapshot) {
                 row(temp.label.as_str(), deci(temp.deci_celsius), fill)
             })
             .collect(),
-    ));
-    metrics.set_gpus(rows(snap.gpus.iter().map(gpu_row).collect()));
+    );
+    set_rows(
+        &metrics.get_gpus(),
+        |m| metrics.set_gpus(m),
+        snap.gpus.iter().map(gpu_row).collect(),
+    );
+}
+
+/// Updates a list property in place (see [`sync_model`]).
+fn set_rows(current: &ModelRc<ListRow>, set: impl FnOnce(ModelRc<ListRow>), new: Vec<ListRow>) {
+    if let Some(m) = sync_model(current, new) {
+        set(m);
+    }
 }
 
 fn gpu_row(gpu: &GpuMetrics) -> ListRow {
@@ -377,7 +421,12 @@ where
     } else {
         vec![row("Docker not available", "", -1.0)]
     };
-    Metrics::get(component).set_containers(rows(items));
+    let metrics = Metrics::get(component);
+    set_rows(
+        &metrics.get_containers(),
+        |m| metrics.set_containers(m),
+        items,
+    );
 }
 
 /// Runs the layout engine for a window of `width`×`height` logical pixels at
@@ -464,6 +513,25 @@ mod tests {
             assert!((x.width - y.width).abs() <= 1.0);
         }
         assert_eq!(layout_items(&doc, 0.0, 0.0, f32::NAN).len(), 0);
+    }
+
+    #[test]
+    fn sync_model_updates_in_place() {
+        // The `.slint` default is not a VecModel: a fresh model is returned.
+        let default: ModelRc<i32> = ModelRc::default();
+        let model = sync_model(&default, vec![1, 2, 3]).expect("fresh model");
+        let rows = |m: &ModelRc<i32>| m.iter().collect::<Vec<_>>();
+        assert_eq!(rows(&model), [1, 2, 3]);
+
+        // Ours: updated in place (same model), only to the new contents.
+        assert!(sync_model(&model, vec![1, 5, 3]).is_none());
+        assert_eq!(rows(&model), [1, 5, 3]);
+        assert!(sync_model(&model, vec![1, 5, 3, 4, 6]).is_none());
+        assert_eq!(rows(&model), [1, 5, 3, 4, 6]);
+        assert!(sync_model(&model, vec![7]).is_none());
+        assert_eq!(rows(&model), [7]);
+        assert!(sync_model(&model, vec![]).is_none());
+        assert_eq!(model.row_count(), 0);
     }
 
     #[test]
