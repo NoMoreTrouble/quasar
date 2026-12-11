@@ -9,6 +9,20 @@ repository.workspace = true
 authors.workspace = true
 publish.workspace = true
 
+[features]
+default = ["desktop"]
+# Desktop and Android window (`app.slint`, std-widgets) and the Slint
+# backends and renderers they need. Without it only the MCU-compatible
+# dashboard is compiled, with fonts embedded for the software renderer:
+# that is how the ESP32 firmware (firmware-esp32/panel) uses this crate.
+desktop = [
+    "slint/std",
+    "slint/backend-default",
+    "slint/renderer-femtovg",
+    "slint/renderer-software",
+    "slint/accessibility",
+]
+
 [dependencies]
 quasar-core = { workspace = true, features = ["std"] }
 slint.workspace = true
@@ -40,3 +54,20 @@ indexing_slicing = "warn"
 dbg_macro = "warn"
 todo = "warn"
 print_stdout = "warn"
+
+# The snapshot tests render with the software renderer of the desktop feature set.
+[[test]]
+name = "snapshots"
+required-features = ["desktop"]
+
+[[test]]
+name = "containers_view"
+required-features = ["desktop"]
+
+[[test]]
+name = "phone_window"
+required-features = ["desktop"]
+
+[[test]]
+name = "panel_window"
+required-features = ["desktop"]

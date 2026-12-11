@@ -4,7 +4,8 @@
 //!
 //! The `.slint` files under `ui/` are split so that `globals.slint`,
 //! `widgets.slint` and `dashboard.slint` stay MCU-compatible (no
-//! std-widgets): the ESP32 firmware compiles them unchanged in M6.
+//! std-widgets). Without the `desktop` feature only those are compiled, with
+//! the Slint MCU feature set: the ESP32 firmware uses the crate that way.
 #![deny(unsafe_code)]
 // Generated code is not under our lint policy (it uses `unsafe` internally).
 #[allow(
@@ -28,10 +29,9 @@ mod generated {
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-pub use generated::{
-    ContainerRow, DashboardWindow, DiscoveredRow, ListRow, LogRow, MainWindow, Metrics, Theme,
-    WidgetItem,
-};
+pub use generated::{DashboardWindow, ListRow, Metrics, PanelWindow, Theme, WidgetItem};
+#[cfg(feature = "desktop")]
+pub use generated::{ContainerRow, DiscoveredRow, LogRow, MainWindow};
 use quasar_core::layout::{LayoutDoc, Viewport, compute};
 use quasar_core::metrics::{GpuMetrics, HostInfo, LoadAverage, MetricsSnapshot, human_bytes};
 use quasar_core::theme::{Color, Theme as ThemeSpec};
