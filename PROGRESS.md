@@ -1,6 +1,6 @@
 # PROGRESS: Quasar
 
-_Ultimo aggiornamento: 2026-12-11 · Branch: `m6/internal-ram`_
+_Ultimo aggiornamento: 2026-12-11 · Branch: `m6/panel-firmware`_
 
 ## Decisioni del proprietario
 
@@ -13,6 +13,8 @@ _Ultimo aggiornamento: 2026-12-11 · Branch: `m6/internal-ram`_
 | 2026-11-30 | Licenza | **GPL-3.0-only** confermata |
 | 2026-12-10 | Board reale | **VIEWE UEDX80480050E-WB-A**: ESP32-S3-N16R8, 5" 800×480 RGB (ST7262), touch GT911 ([ADR-0004](docs/adr/0004-reference-hardware.md)) |
 | 2026-12-10 | eFuse | **Non si toccano** finché il proprietario non approva una procedura (Secure Boot / Flash Encryption in M8) |
+| 2026-12-11 | Credenziali Wi-Fi del pannello | **Cavo USB dal PC**, anche dall'interfaccia dell'app desktop ([ADR-0014](docs/adr/0014-panel-provisioning-and-pairing.md)) |
+| 2026-12-11 | Pairing del pannello | **Codice generato e mostrato dal pannello**, digitato sul PC con `quasar-agent pair --code` ([ADR-0014](docs/adr/0014-panel-provisioning-and-pairing.md)) |
 | 2026-11-30 | Hosting | GitHub `NoMoreTrouble/quasar` (pubblico), push fatto; gestione di issue/PR affidata al lead engineer |
 
 ## Milestone
@@ -161,11 +163,19 @@ QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # c
 | Misure su board senza Wi-Fi: 46 fps, ≈ 210 KB di heap interno libero | ✅ |
 | Misure con Wi-Fi + Noise verso il PC: 46 fps, ≈ 67 KB di heap interno, handshake ≈ 370 ms | ✅ ADR-0005 accettata |
 | Recupero di RAM interna: stack UI in PSRAM, Wi-Fi fuori dalla IRAM, stack di rete misurato | ✅ ≈ 160 KB liberi con Wi-Fi (da ≈ 67 KB) |
-| Firmware di produzione: layout e tema in locale, metriche dall'agent, pairing | ⚪ |
+| Firmware di produzione (`firmware-esp32/panel`): dashboard condivisa di `quasar-ui` resa in locale, barra di stato, schermata del codice di pairing; QEMU a 640×480 (4:3) in CI | ✅ verificato su board con metriche sintetiche |
+| Rendering di un aggiornamento completo della dashboard a 800×480 | ✅ ≈ 120 ms (da ≈ 250), heap interno ≈ 151 KB senza Wi-Fi ([ADR-0005](docs/adr/0005-esp32-firmware-stack.md)) |
+| Rete sul pannello: Wi-Fi dalla NVS, discovery mDNS dell'agent, sessione Noise, metriche | ⚪ |
+| Pairing con codice mostrato dal pannello (`quasar-agent pair --code`) | ⚪ |
+| Provisioning via USB: `quasar-agent panel provision` e dall'app desktop | ⚪ |
 
 ## Prossimi passi
 
-1. **M6, firmware ESP32**: rendering locale di layout e tema, ricezione metriche, profili 16:9 e 4:3.
+1. **M6, rete del pannello**: Wi-Fi con credenziali dalla NVS, discovery mDNS dell'agent, sessione
+   Noise XX e ricezione delle metriche nella dashboard. Ricontrollare l'heap interno con il Wi-Fi.
+2. **M6, pairing e provisioning** ([ADR-0014](docs/adr/0014-panel-provisioning-and-pairing.md)):
+   codice mostrato dal pannello e `quasar-agent pair --code`; protocollo seriale di provisioning,
+   `quasar-agent panel provision` e azione nell'app desktop.
 
 ## Domande aperte per il proprietario
 

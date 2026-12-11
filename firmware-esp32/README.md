@@ -6,10 +6,9 @@ vedi [ADR-0003](../docs/adr/0003-workspace-toolchain-msrv.md) e
 
 | Cartella | Contenuto |
 |---|---|
+| `panel/` | **Firmware di produzione del pannello** (M6, in corso): dashboard condivisa resa in locale |
 | `spike/` | Spike tecnico: Slint + Wi-Fi + Noise XX su `esp-idf-svc` (codice usa e getta) |
 | `spike-peer/` | Responder Noise lato host per lo spike |
-
-Il firmware di produzione arriva in M6.
 
 ## Prerequisiti
 
@@ -19,7 +18,42 @@ espup install --targets esp32s3       # toolchain Xtensa → ~/export-esp.sh
 . ~/export-esp.sh                      # in ogni nuova shell
 ```
 
-La prima build scarica ESP-IDF v5.5.5 e i suoi tool (~2 GB) in `spike/.embuild/`, ignorata da git.
+La prima build scarica ESP-IDF v5.5.5 e i suoi tool (~2 GB) in `.embuild/` dentro la cartella del
+crate, ignorata da git. In locale `panel/.embuild` può essere un link simbolico a `spike/.embuild`.
+
+## Pannello: build e flash
+
+Il pannello è un client che rende in locale (BRIEF §3). Usa lo stesso motore di layout
+(`quasar-core`) e la stessa dashboard Slint con il suo codice di collegamento (`quasar-ui` senza la
+feature `desktop`, quindi con il set di feature MCU) dell'app desktop. Il firmware aggiunge solo la
+piattaforma: display, thread e, nei prossimi passi della M6, rete, pairing e provisioning
+([ADR-0014](../docs/adr/0014-panel-provisioning-and-pairing.md)).
+
+| Build | Risultato |
+|---|---|
+| `cargo build --release` | VIEWE 800×480; senza Wi-Fi configurato mostra la barra di stato |
+| `--features demo` | metriche sintetiche ogni secondo, per misurare il rendering senza agent |
+| `--features qemu,demo` (con `ESP_IDF_SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.qemu"`) | QEMU a 640×480, profilo 4:3 |
+
+```sh
+cd firmware-esp32/panel
+cargo run --release --features demo    # build + flash + monitor
+```
+
+Nel monitor: `layout: N widgets visible`, poi ogni 5 s `frames=… avg_render_us=…`, `heap[ui]` e
+`stack[ui]`.
+
+Scelte che contano per le prestazioni (misure in
+[ADR-0005](../docs/adr/0005-esp32-firmware-stack.md)):
+
+- Slint disegna ogni riga in un buffer in RAM interna, poi la riga viene copiata nel framebuffer
+  in PSRAM: fondere i pixel direttamente in PSRAM costava il 37% in più.
+- Il pannello RGB si crea sul task principale (core 0), dove cade l'interrupt che copia il
+  framebuffer nei bounce buffer, e il thread UI è fissato sul core 1, con lo stack (32 KB) in PSRAM.
+- `SLINT_FONT_SIZES` in `.cargo/config.toml` elenca le dimensioni del font da incorporare. Le
+  dimensioni arrivano dal tema a runtime e il compilatore di Slint non le vede: senza l'elenco
+  incorporerebbe solo i 12 px e scalerebbe tutto il resto.
+- Profilo `release` con `opt-level = 3`.
 
 ## Spike: build e flash sulla board di riferimento
 

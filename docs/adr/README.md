@@ -17,3 +17,5 @@ gli ADR accettati non si modificano: si superano con un nuovo ADR.
 | [0010](0010-ui-architecture.md) | Architettura della UI e dell'app desktop | accettata |
 | [0011](0011-secure-channel-and-pairing.md) | Canale sicuro (Noise XX), pairing (SPAKE2) e autorizzazione | accettata |
 | [0012](0012-docker-integration.md) | Integrazione Docker: API in allowlist, conferme e audit log | accettata |
+| [0013](0013-android-app.md) | App Android: struttura, identità nel Keystore, build senza Gradle | accettata |
+| [0014](0014-panel-provisioning-and-pairing.md) | Pannello ESP32: credenziali Wi-Fi via USB e codice di pairing mostrato dal pannello | accettata |
