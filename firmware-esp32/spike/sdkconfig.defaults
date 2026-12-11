@@ -24,6 +24,16 @@ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
 CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
 
+# Internal RAM budget (ADR-0005). The Wi-Fi and lwIP hot paths stay out of
+# IRAM, which on the S3 shares the same SRAM as the heap (throughput is not a
+# concern for a dashboard; code runs from PSRAM anyway, XIP above).
+# CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP is deliberately off: measured on the
+# board it left ~18 KB LESS internal RAM free, because it also switches the
+# Wi-Fi defaults to a throughput profile (more static buffers).
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_LWIP_IRAM_OPTIMIZATION=n
+
 # The partition table (two OTA slots, for M7) is applied by espflash at
 # flash time: see `partitions.csv` and the runner in .cargo/config.toml.
 

@@ -54,7 +54,9 @@ Sulla VIEWE lo schermo mostra anche un cerchio sotto il dito e le coordinate del
 Note sul pannello RGB (`src/rgb.rs`): due framebuffer in PSRAM e due bounce buffer in RAM interna,
 con lo scambio dei buffer sincronizzato a fine frame. Disegnare direttamente nel buffer visualizzato
 produceva sfarfallii visibili. Il rendering a schermo pieno richiede più dei 20 KB di stack del task
-principale di ESP-IDF, quindi la UI gira in un thread da 64 KB.
+principale di ESP-IDF, quindi la UI gira in un thread da 64 KB con lo stack in PSRAM. Da quel
+thread non si accede mai alla flash: ESP-IDF lo vieta ai task con lo stack in PSRAM (assert in
+`esp_cache_freeze_caches_disable_interrupts`). NVS e Wi-Fi si inizializzano altrove.
 
 ## Spike in emulazione (QEMU di Espressif)
 
@@ -96,8 +98,8 @@ Lo stesso test gira in CI (`.github/workflows/esp32.yml`).
 | Immagine app | 900 KB senza Wi-Fi, 1,6 MB con Wi-Fi (25,5% dello slot OTA) |
 | PSRAM | 8 MB octal (AP Memory, 80 MHz), codice e rodata eseguiti dalla PSRAM |
 | Heap interno libero, UI a regime senza Wi-Fi | ≈ 210 KB, stabile |
-| Heap interno libero con Wi-Fi + UI + Noise | ≈ 67 KB (minimo 61,7 KB), stabile |
-| Frame rate, anche con Wi-Fi | 46 fps, pari al refresh del pannello (PCLK 20 MHz) |
+| Heap interno libero con Wi-Fi + UI + Noise | ≈ 160 KB (minimo 157 KB) dopo il recupero; ≈ 67 KB prima |
+| Frame rate, anche con Wi-Fi | ≈ 45 fps (refresh del pannello 46 Hz, PCLK 20 MHz) |
 | Wi-Fi associato | 6,1 s |
 | Handshake Noise XX verso il PC in LAN | ≈ 370 ms (primo 653 ms) |
 
