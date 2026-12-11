@@ -1,0 +1,24 @@
+[build]
+target = "xtensa-esp32s3-espidf"
+
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+runner = "espflash flash --monitor --flash-size 16mb --partition-table partitions.csv"
+rustflags = ["--cfg", "espidf_time64"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+MCU = "esp32s3"
+ESP_IDF_VERSION = "v5.5.5"
+# ESP-IDF and its tools are downloaded into ./.embuild (git-ignored).
+ESP_IDF_TOOLS_INSTALL_DIR = "workspace"
+ESP_IDF_SDKCONFIG_DEFAULTS = "sdkconfig.defaults"
+# Bitmap font sizes embedded for the Slint software renderer (px). The UI
+# takes its sizes from the theme at run time, so the compiler cannot see them
+# and would embed 12 px only: every other size was then scaled from it per
+# glyph, slower and blurrier. These cover the built-in themes at scale 1.0
+# (body 14/16, titles 12/14, values 28/32, small 11/13, host 20/22) and the
+# panel overlays on 800×480 (20, 23, 27).
+SLINT_FONT_SIZES = "11,12,13,14,16,20,22,23,27,28,32"

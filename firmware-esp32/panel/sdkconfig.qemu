@@ -1,0 +1,8 @@
+# Overlay for running the panel firmware in Espressif QEMU (`--features qemu`):
+# QEMU emulates quad (not octal) PSRAM and has no display attached.
+CONFIG_SPIRAM_MODE_OCT=n
+CONFIG_SPIRAM_MODE_QUAD=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ETH_USE_OPENETH=y
+# Keep code in flash under QEMU (XIP from emulated quad PSRAM is untested).
+CONFIG_SPIRAM_XIP_FROM_PSRAM=n
