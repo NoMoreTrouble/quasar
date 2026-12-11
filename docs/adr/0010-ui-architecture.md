@@ -52,6 +52,13 @@ la rasterizzazione dei font cambia tra sistemi operativi. `cargo xtask screensho
 ## Conseguenze
 
 - Una sola libreria di widget per tutti i target; Android (M5) riusa `app.slint`.
+- Dal 2026-12-11 (M6) le feature desktop di Slint (backend, renderer, `std`, accessibilità)
+  stanno dietro la feature `desktop` di `quasar-ui`, attiva di default. Il firmware usa il crate
+  senza di essa: compila solo `panel.slint` (dashboard più barra di stato e codice di pairing),
+  con il set di feature MCU e i font incorporati, insieme allo stesso codice di collegamento in Rust.
+  `app.slint` riesporta `PanelWindow`, così lo coprono anche i test snapshot sull'host.
+- Il codice di collegamento aggiorna i modelli delle liste sul posto, riga per riga
+  (`sync_model`): sostituirli faceva ridisegnare widget interi anche senza cambiamenti.
 - Su Linux la build richiede `libfontconfig1-dev` (fontique).
 - L'app desktop in M2 mostra un solo agent (quello configurato, loopback); la vista multi-host
   arriva con la rete sicura (M3).

@@ -1,0 +1,48 @@
+[package]
+name = "quasar-panel"
+description = "Quasar ESP32-S3 panel firmware: renders the shared dashboard locally from layout, theme and metrics"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "quasar-panel"
+harness = false
+
+# Standalone workspace: built with the `esp` toolchain for xtensa-esp32s3-espidf.
+[workspace]
+
+[features]
+# Espressif QEMU: no display (frames are rendered and discarded), emulated
+# Ethernet, 640×480 so that the 4:3 layout profile is exercised.
+# Build with ESP_IDF_SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.qemu".
+qemu = []
+# Synthetic metrics, for render measurements without an agent.
+demo = []
+
+[dependencies]
+log = "0.4"
+anyhow = "1"
+esp-idf-svc = { version = "0.54", features = ["critical-section"] }
+quasar-core = { path = "../../crates/core", features = ["std"] }
+# Without the `desktop` feature quasar-ui compiles only the MCU-compatible
+# panel UI, with fonts embedded for the software renderer.
+quasar-ui = { path = "../../crates/ui", default-features = false }
+# MCU feature set (see slint mcu.md): the `std` feature would pull system font
+# loading (memmap2), which ESP-IDF does not provide.
+slint = { version = "1.19", default-features = false, features = ["compat-1-2", "unsafe-single-threaded", "libm", "renderer-software", "software-renderer-path"] }
+
+[build-dependencies]
+embuild = "0.33"
+
+[profile.release]
+# Speed over size: a full dashboard update renders ≈ 7% faster than with
+# "s", and the image (≈ 1.7 MB) uses a quarter of its 6 MB OTA slot.
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+debug = true
+opt-level = "z"

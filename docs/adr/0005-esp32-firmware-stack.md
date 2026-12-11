@@ -79,6 +79,43 @@ Ostacoli trovati e risolti: la feature `std` di Slint richiede `memmap2` (si usa
 feature MCU); la feature `std` di `snow` attiva `ring`, che non linka per Xtensa (quindi niente
 rustls+ring sull'ESP32).
 
+### Dashboard reale sul pannello (2026-12-11, firmware `firmware-esp32/panel`)
+
+Il firmware di produzione disegna la dashboard condivisa (`quasar-ui`, 13 widget nel profilo
+"wide" a 800×480) invece della UI minima dello spike. Misure con la feature `demo`, che cambia
+tutti i valori ogni secondo: è il caso peggiore, un aggiornamento completo delle metriche.
+
+| Passo | Render di un aggiornamento |
+|---|---|
+| Primo firmware: render diretto nel framebuffer in PSRAM | ≈ 250 ms |
+| Render riga per riga in un buffer in RAM interna, poi copia nel framebuffer | ≈ 159 ms |
+| `opt-level = 3` invece di `"s"` (immagine da 1,3 a 1,7 MB, 27% dello slot) | ≈ 148 ms |
+| `quasar-ui` aggiorna i modelli sul posto invece di sostituirli | ≈ 130 ms |
+| Pannello RGB creato sul core 0, thread UI fissato sul core 1 | **≈ 120 ms** (media 118–133, massimo 152) |
+
+Prove scartate: stack del thread UI in RAM interna (−13% di tempo, ma 64 KB di RAM interna in
+meno), codice in flash invece che in PSRAM (`SPIRAM_XIP_FROM_PSRAM=n`: ≈ 256 ms, molto peggio),
+soglia di `malloc` interna abbassata da 16 a 2 KB (≈ 7 KB guadagnati in QEMU, trascurabile). Anche
+le dimensioni del font incorporate (`SLINT_FONT_SIZES`) non cambiano il tempo, ma restano perché
+prima ogni testo veniva scalato da un'unica bitmap a 12 px, con un risultato meno nitido.
+
+Sostituire i modelli a ogni snapshot faceva ridisegnare a Slint il 57,6% dello schermo anche
+quando i dati non cambiavano. Con l'aggiornamento sul posto si scende al 10,6%: restano solo le
+sparkline, che si spostano davvero. Con dati che cambiano l'area ridisegnata passa dal 60% al 25%.
+
+Nella stessa prova: heap interno stabile a ≈ 151 KB senza Wi-Fi, stack UI con 22,7 KB liberi su
+32 KB, nessun riavvio in 160 s.
+
+**Rispetto al criterio di ripensamento.** Un aggiornamento completo della dashboard vale circa
+8 fps, sotto la soglia di 20. Il criterio però confrontava i due stack, e questo costo non dipende
+dallo stack: il renderer software di Slint è lo stesso su esp-idf e su esp-hal, e il limite viene
+dalla banda della PSRAM, che anche il framebuffer no_std dovrebbe usare. Passare a no_std quindi
+non lo cambierebbe. Per il prodotto conta che un aggiornamento al secondo occupa circa il 12% del
+core 1 e che la latenza (≈ 120 ms) resta ben dentro il periodo di 1 s. I widget che cambiano poco
+restano sui valori dello spike (46 fps). La decisione non cambia. Leve da valutare se servirà più
+fluidità (animazioni, interazione al touch): PSRAM a 120 MHz (sperimentale in ESP-IDF), un
+renderer a bande in RAM interna, meno punti nelle sparkline sul pannello.
+
 ## Decisione
 
 **`esp-idf-svc` (std).** Il rischio maggiore del progetto è la sicurezza del dispositivo (Secure

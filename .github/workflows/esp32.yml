@@ -1,13 +1,15 @@
-# ESP32-S3 firmware: build for the reference board and run the spike in
-# Espressif QEMU (emulated Ethernet) with an encrypted round trip to a host peer.
+# ESP32-S3 firmware: build the panel firmware and the M0 spike for the
+# reference board, and run both in Espressif QEMU: the panel renders the
+# shared dashboard (4:3 profile), the spike does an encrypted round trip to a
+# host peer over emulated Ethernet.
 name: ESP32
 
 on:
   push:
     branches: [main]
-    paths: ["firmware-esp32/**", "crates/core/**", ".github/workflows/esp32.yml"]
+    paths: ["firmware-esp32/**", "crates/core/**", "crates/ui/**", ".github/workflows/esp32.yml"]
   pull_request:
-    paths: ["firmware-esp32/**", "crates/core/**", ".github/workflows/esp32.yml"]
+    paths: ["firmware-esp32/**", "crates/core/**", "crates/ui/**", ".github/workflows/esp32.yml"]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +19,60 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  panel:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware-esp32/panel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: esp-rs/xtensa-toolchain@ec6d36527049a7f4fb2cb0c1a644668c1bb8a2a4 # v1.7.0
+        with:
+          buildtargets: esp32s3
+          ldproxy: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            firmware-esp32/panel/.embuild
+            firmware-esp32/panel/target
+            ~/.cargo/registry
+          key: esp32-panel-${{ hashFiles('firmware-esp32/panel/Cargo.lock', 'firmware-esp32/panel/sdkconfig.*', 'firmware-esp32/panel/.cargo/config.toml') }}
+      - name: Install espflash
+        run: cargo +stable install --locked espflash@4.5.0
+      - name: Clippy (reference board, with and without demo metrics)
+        run: |
+          cargo clippy --release --locked -- -D warnings
+          cargo clippy --release --locked --features demo -- -D warnings
+      - name: Build (reference board)
+        run: cargo build --release --locked
+      - name: Image size
+        run: |
+          espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv \
+            target/xtensa-esp32s3-espidf/release/quasar-panel panel.bin | tee size.txt
+          grep 'App/part' size.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Build (QEMU variant, demo metrics)
+        env:
+          ESP_IDF_SDKCONFIG_DEFAULTS: "sdkconfig.defaults;sdkconfig.qemu"
+        run: cargo build --release --locked --features qemu,demo --target-dir target/qemu
+      - name: QEMU runtime libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libsdl2-2.0-0 libslirp0
+      - name: QEMU smoke test (dashboard renders and updates)
+        run: |
+          python_env=$(ls -d .embuild/espressif/python_env/*/bin | head -1)
+          IDF_TOOLS_PATH=$PWD/.embuild/espressif "$python_env/python" \
+            .embuild/espressif/esp-idf/*/tools/idf_tools.py install qemu-xtensa
+          qemu=$(find .embuild/espressif/tools/qemu-xtensa -name qemu-system-xtensa -type f | head -1)
+          espflash save-image --chip esp32s3 --flash-size 16mb --merge --partition-table partitions.csv \
+            target/qemu/xtensa-esp32s3-espidf/release/quasar-panel merged.bin
+          timeout 40 "$qemu" -nographic -machine esp32s3 -m 4M \
+            -drive file=merged.bin,if=mtd,format=raw -nic user,model=open_eth | tee qemu.log || true
+          grep -E 'layout:|heap\[|frames=|stack\[' qemu.log | head -20 >> "$GITHUB_STEP_SUMMARY"
+          ! grep -qiE 'panic|guru meditation|abort\(\)' qemu.log
+          grep -q 'connected to demo' qemu.log
+          # At least one 5 s window with frames rendered after the first.
+          grep -oE 'frames=[0-9]+' qemu.log | tail -n +2 | grep -qvE 'frames=0$'
+
   spike:
     runs-on: ubuntu-latest
     defaults:
