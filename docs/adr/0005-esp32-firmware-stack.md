@@ -58,13 +58,13 @@ trip cifrato verso `firmware-esp32/spike-peer` (host), con log dell'heap interno
 
 ### Recupero di RAM interna (2026-12-11)
 
-| Intervento | Effetto |
+| Intervento | Effetto misurato |
 |---|---|
-| Stack del thread UI (64 KB, picco misurato ≈ 49 KB) in PSRAM | +64 KB; rendering un po' più lento: 44,8 fps medi invece di 46, picchi rari a 44 ms per frame |
-| Buffer di Wi-Fi e lwIP in PSRAM (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`) | Wi-Fi a regime ≈ 99 KB di RAM interna invece di ≈ 85 KB + buffer |
-| Codice del Wi-Fi fuori dalla IRAM (`CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n`) | +18 KB all'avvio |
-| Stack del thread di rete da 32 a 20 KB (picco misurato ≈ 9,5 KB) | +12 KB |
-| **Totale con Wi-Fi + UI + Noise** | **≈ 135 KB liberi (minimo 133 KB)**, dai ≈ 67 KB di prima |
+| Stack del thread UI (64 KB, picco ≈ 49 KB) in PSRAM | +64 KB; rendering un po' più lento: ≈ 44,7 fps medi invece di 46, picchi rari a 45 ms per frame |
+| Codice del Wi-Fi fuori dalla IRAM (`CONFIG_ESP_WIFI_IRAM_OPT=n`, `CONFIG_ESP_WIFI_RX_IRAM_OPT=n`) | +18 KB già all'avvio |
+| Stack del thread di rete da 32 a 20 KB (picco ≈ 10 KB) | +12 KB |
+| `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP` | **scartato**: con l'opzione attiva restavano ≈ 17 KB in meno, perché porta anche i valori predefiniti del Wi-Fi a un profilo "prestazioni" con più buffer statici |
+| **Totale con Wi-Fi + UI + Noise** | **≈ 160 KB liberi (minimo 157 KB)**, dai ≈ 67 KB di prima |
 
 Vincolo emerso: ESP-IDF interrompe con un assert ogni accesso alla flash (anche la sola ricerca
 di una partizione) fatto da un task con lo stack in PSRAM, perché la cache viene congelata. La NVS

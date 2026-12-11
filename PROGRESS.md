@@ -160,7 +160,7 @@ QUASAR_DOCKER_TESTS=1 cargo test -p quasar-agent --test docker_integration   # c
 | Spike sulla VIEWE: pannello RGB 800×480 a doppio buffer, touch GT911, scelta della board con le feature | ✅ verificato su board (immagine stabile, touch allineato) |
 | Misure su board senza Wi-Fi: 46 fps, ≈ 210 KB di heap interno libero | ✅ |
 | Misure con Wi-Fi + Noise verso il PC: 46 fps, ≈ 67 KB di heap interno, handshake ≈ 370 ms | ✅ ADR-0005 accettata |
-| Recupero di RAM interna: stack UI e buffer Wi-Fi in PSRAM, Wi-Fi fuori dalla IRAM, stack di rete misurato | ✅ ≈ 135 KB liberi con Wi-Fi (da ≈ 67 KB) |
+| Recupero di RAM interna: stack UI in PSRAM, Wi-Fi fuori dalla IRAM, stack di rete misurato | ✅ ≈ 160 KB liberi con Wi-Fi (da ≈ 67 KB) |
 | Firmware di produzione: layout e tema in locale, metriche dall'agent, pairing | ⚪ |
 
 ## Prossimi passi
@@ -202,7 +202,10 @@ Nessuna.
 - La build ESP-IDF in locale a volte si ferma senza messaggio nel passo `ldgen`: il kernel registra
   segfault di Python, quasi sempre sul core fisico 24 (CPU logiche 12/13), insieme a crash di altri
   programmi. Rilanciando passa. Rafforza il sospetto di instabilità della CPU descritto sopra.
-  Il 2026-12-11 il BIOS è stato aggiornato (Gigabyte FQb, 11/09/2026; microcode sempre 0x137):
-  da tenere d'occhio se i crash si ripetono.
+  Il 2026-12-11 il BIOS è stato aggiornato (Gigabyte FQb, 11/09/2026; microcode sempre 0x137) e i
+  crash sono continuati. **Prova riproducibile**: 3 build di ESP-IDF consecutive su tutti i core
+  tranne il 24 → 3 riuscite, 0 crash; 3 build vincolate al solo core 24 (CPU 12-13) → 1 riuscita,
+  2 crash. Il core fisico 24 è difettoso: da segnalare in garanzia a Intel. Nel frattempo le build
+  locali si lanciano con `taskset -c 0-11,14-31`.
 - Toolchain installata in locale: `espup` (toolchain `esp`), `ldproxy`, `espflash` 4.5.0,
   `cargo-deny` 0.21.0 (le ultime versioni richiedono rustc ≥ 1.95 per la compilazione).

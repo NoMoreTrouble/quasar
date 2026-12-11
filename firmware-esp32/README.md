@@ -98,7 +98,7 @@ Lo stesso test gira in CI (`.github/workflows/esp32.yml`).
 | Immagine app | 900 KB senza Wi-Fi, 1,6 MB con Wi-Fi (25,5% dello slot OTA) |
 | PSRAM | 8 MB octal (AP Memory, 80 MHz), codice e rodata eseguiti dalla PSRAM |
 | Heap interno libero, UI a regime senza Wi-Fi | ≈ 210 KB, stabile |
-| Heap interno libero con Wi-Fi + UI + Noise | ≈ 135 KB (minimo 133 KB) dopo il recupero; ≈ 67 KB prima |
+| Heap interno libero con Wi-Fi + UI + Noise | ≈ 160 KB (minimo 157 KB) dopo il recupero; ≈ 67 KB prima |
 | Frame rate, anche con Wi-Fi | ≈ 45 fps (refresh del pannello 46 Hz, PCLK 20 MHz) |
 | Wi-Fi associato | 6,1 s |
 | Handshake Noise XX verso il PC in LAN | ≈ 370 ms (primo 653 ms) |
